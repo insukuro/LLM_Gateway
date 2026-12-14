@@ -210,3 +210,15 @@ uvicorn app.main:app --reload
 6. Подготовить развёртывание на виртуальной машине.
 7. Проверить соответствие целевому DLP API Contract v1.1.0.
 8. В дальнейшем изучить требования будущей версии v2.0.0 DRAFT.
+## Синтетические примеры и Router-имитатор
+
+- `tests/fixtures/k2_examples.json` — синтетические запросы K2 и ожидаемые результаты для `allow`, `mask`, `block`. Реальных данных нет.
+- `tests/test_examples.py` — прогон этих примеров через API: `POST` возвращает `202 pending`, затем `GET` возвращает `done`.
+- `scripts/router_sim.py` — имитатор Router: отправляет примеры, опрашивает `GET` (250 мс → 1 с, дедлайн 20 с) и печатает вердикты без текстов фрагментов.
+
+```bash
+DLP_SERVICE_TOKEN=local-token uvicorn app.main:app --port 8000
+DLP_SERVICE_TOKEN=local-token python scripts/router_sim.py --url http://127.0.0.1:8000
+```
+
+Файл локального хранилища `data/tasks.sqlite3` создаётся при запуске и в репозиторий не добавляется.

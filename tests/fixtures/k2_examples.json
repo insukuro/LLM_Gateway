@@ -1,0 +1,69 @@
+{
+  "version": "2026-12-14",
+  "description": "Синтетические примеры K2 Interop 1.0.0 для DLP 2. Реальных данных нет.",
+  "examples": [
+    {
+      "name": "allow_safe_text",
+      "request": {
+        "request_id": "ex-allow-001",
+        "fragments": [
+          {"id": "f1", "text": "Письмо коллегам"},
+          {"id": "f2", "text": "Деловой стиль"}
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": ["f1", "f2"],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "mask_email_in_first_fragment",
+      "request": {
+        "request_id": "ex-mask-001",
+        "fragments": [
+          {"id": "f1", "text": "Письмо для ivan@example.invalid"},
+          {"id": "f2", "text": "Деловой стиль"}
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": ["f1", "f2"],
+        "absent_values": ["ivan@example.invalid"],
+        "entity_counts": {"email": 1}
+      }
+    },
+    {
+      "name": "mask_emails_in_several_fragments",
+      "request": {
+        "request_id": "ex-mask-002",
+        "fragments": [
+          {"id": "msg-1", "text": "Привет"},
+          {"id": "msg-2", "text": "Отправь отчёт на anna@example.invalid"},
+          {"id": "msg-3", "text": "Копию на team@example.invalid"}
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": ["msg-1", "msg-2", "msg-3"],
+        "absent_values": ["anna@example.invalid", "team@example.invalid"],
+        "entity_counts": {"email": 2}
+      }
+    },
+    {
+      "name": "block_blacklisted_counterparty",
+      "request": {
+        "request_id": "ex-block-001",
+        "fragments": [
+          {"id": "f1", "text": "Заключи договор с ООО Рогатые Копыта"}
+        ]
+      },
+      "expected": {
+        "verdict": "block",
+        "fragment_ids": [],
+        "entity_counts": {"organization": 1}
+      }
+    }
+  ]
+}
