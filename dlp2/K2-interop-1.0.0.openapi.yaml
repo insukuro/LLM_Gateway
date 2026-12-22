@@ -1,0 +1,206 @@
+openapi: 3.1.0
+info:
+  version: 1.0.0
+  title: DLP Interoperability API
+  description: DRAFT. Защищённый канал и сервисная идентичность обязательны. Механизм аутентификации согласуется
+    до freeze.
+paths:
+  /interop/v1/check:
+    post:
+      operationId: check
+      description: 200 done; повтор асинхронно завершённой задачи включает expires_at. Уникальные fragment
+        id проверяются приложением.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckRequest'
+      responses:
+        '200':
+          description: JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Done'
+        '202':
+          description: JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pending'
+        '400': &id001
+          description: Неверная структура; безопасная ошибка. При известном request_id использовать Failed.
+        '401': &id002
+          description: Требуется сервисная аутентификация; безопасная ошибка. При известном request_id
+            использовать Failed.
+        '403': &id003
+          description: Доступ запрещён; безопасная ошибка. При известном request_id использовать Failed.
+        '404': &id004
+          description: Не найдено; безопасная ошибка. При известном request_id использовать Failed.
+        '409': &id005
+          description: Конфликт; безопасная ошибка. При известном request_id использовать Failed.
+        '410': &id006
+          description: Истёк результат; безопасная ошибка. При известном request_id использовать Failed.
+        '413': &id007
+          description: Превышен размер; безопасная ошибка. При известном request_id использовать Failed.
+        '500': &id008
+          description: Ошибка движка; безопасная ошибка. При известном request_id использовать Failed.
+        '503': &id009
+          description: Не готов; безопасная ошибка. При известном request_id использовать Failed.
+  /interop/v1/check/{request_id}:
+    get:
+      operationId: getCheck
+      description: Обязателен для async-реализации.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema: &id010
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AsyncResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '410': *id006
+        '413': *id007
+        '500': *id008
+        '503': *id009
+  /health/ready:
+    get:
+      operationId: ready
+      responses:
+        '200':
+          description: Ready
+        '503':
+          description: Engine/config unavailable
+components:
+  schemas:
+    Fragment:
+      type: object
+      properties:
+        id: *id010
+        text:
+          type: string
+      required:
+      - id
+      - text
+    CheckRequest:
+      type: object
+      properties:
+        request_id: *id010
+        fragments:
+          type: array
+          items: &id011
+            $ref: '#/components/schemas/Fragment'
+          minItems: 1
+      required:
+      - request_id
+      - fragments
+    Pending:
+      type: object
+      properties:
+        request_id: *id010
+        status:
+          const: pending
+      required:
+      - request_id
+      - status
+    Incident:
+      type: object
+      properties:
+        detected:
+          type: boolean
+        entity_counts:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+      required:
+      - detected
+      - entity_counts
+    Failed:
+      type: object
+      properties:
+        request_id: *id010
+        status:
+          const: failed
+        error:
+          type: object
+          properties:
+            code: *id010
+            message: *id010
+          required:
+          - code
+          - message
+      required:
+      - request_id
+      - status
+      - error
+    Done:
+      type: object
+      properties:
+        request_id: *id010
+        status:
+          const: done
+        verdict:
+          enum:
+          - allow
+          - mask
+          - block
+        fragments:
+          type: array
+          items: *id011
+        incident:
+          $ref: '#/components/schemas/Incident'
+        expires_at: &id012
+          type: string
+          format: date-time
+          pattern: (Z|[+]00:00)$
+      required:
+      - request_id
+      - status
+      - verdict
+      - fragments
+      - incident
+      allOf:
+      - if:
+          properties:
+            verdict:
+              const: block
+        then:
+          properties:
+            fragments:
+              maxItems: 0
+        else:
+          properties:
+            fragments:
+              minItems: 1
+    TaskResult:
+      oneOf:
+      - $ref: '#/components/schemas/Pending'
+      - $ref: '#/components/schemas/Done'
+      - $ref: '#/components/schemas/Failed'
+    AsyncResult:
+      allOf:
+      - $ref: '#/components/schemas/TaskResult'
+      - if:
+          properties:
+            status:
+              enum:
+              - done
+              - failed
+        then:
+          required:
+          - expires_at
+          properties:
+            expires_at: *id012

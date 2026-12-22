@@ -1,0 +1,6 @@
+version: "2026-12-08"
+blacklisted_counterparties:
+  - normalized_name: "ооо рогатые копыта"
+    policy_id: "COUNTERPARTY_BLACKLIST"
+  - normalized_name: "ао запрещенный контрагент"
+    policy_id: "COUNTERPARTY_BLACKLIST"
