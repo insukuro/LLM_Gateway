@@ -1,13 +1,22 @@
-name: DLP CI
+name: DLP 2 CI
 
 on:
   push:
     branches: ["**"]
+    paths:
+      - "dlp2/**"
+      - ".github/workflows/dlp2-ci.yml"
   pull_request:
+    paths:
+      - "dlp2/**"
+      - ".github/workflows/dlp2-ci.yml"
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dlp2
     env:
       PYTHONPATH: .
     steps:
