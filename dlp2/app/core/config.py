@@ -15,5 +15,9 @@ class Settings(BaseSettings):
     DLP_DATABASE_PATH: str = "data/tasks.sqlite3"
     DLP_RESULT_TTL_SECONDS: int = 1800
 
+    # Включение/выключение детекторов
+    DLP_DETECT_EMAIL: bool = True
+    DLP_DETECT_PHONE: bool = True
+
 
 settings = Settings()
