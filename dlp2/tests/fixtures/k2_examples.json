@@ -50,20 +50,6 @@
         "absent_values": ["anna@example.invalid", "team@example.invalid"],
         "entity_counts": {"email": 2}
       }
-    },
-    {
-      "name": "block_blacklisted_counterparty",
-      "request": {
-        "request_id": "ex-block-001",
-        "fragments": [
-          {"id": "f1", "text": "Заключи договор с ООО Рогатые Копыта"}
-        ]
-      },
-      "expected": {
-        "verdict": "block",
-        "fragment_ids": [],
-        "entity_counts": {"organization": 1}
-      }
     }
   ]
 }

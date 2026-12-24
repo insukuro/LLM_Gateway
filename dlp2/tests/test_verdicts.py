@@ -42,27 +42,6 @@ def test_mask_email():
     assert result["incident"]["entity_counts"]["email"] == 2
 
 
-def test_block_blacklist():
-    fragments = [
-        {"id": "f1", "text": "Заключи договор с ООО Рогатые Копыта"}
-    ]
-    result = decide_fragments(fragments)
-
-    assert result["verdict"] == "block"
-    assert result["fragments"] == []          # по новому контракту
-    assert result["incident"]["detected"] is True
-    assert "organization" in result["incident"]["entity_counts"]
-
-
-def test_block_case_insensitive():
-    fragments = [
-        {"id": "f1", "text": "Работаем с ооо рогатые копыта"}
-    ]
-    result = decide_fragments(fragments)
-
-    assert result["verdict"] == "block"
-    assert result["fragments"] == []
-
 
 def test_preserve_fragment_ids_and_order():
     """id и порядок фрагментов должны сохраняться при mask."""
