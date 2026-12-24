@@ -20,4 +20,18 @@ class Settings(BaseSettings):
     DLP_DETECT_PHONE: bool = True
 
 
+    DLP_DETECT_CARD: bool = True
+    DLP_DETECT_SNILS: bool = True
+    DLP_DETECT_INN: bool = True
+    DLP_DETECT_OGRNIP: bool = True
+
+    DLP_DETECT_MHI_NUMBER: bool = True
+    DLP_DETECT_BANK_ACCOUNT: bool = True
+    DLP_DETECT_IP_ADDRESS: bool = True
+    DLP_DETECT_MAC_ADDRESS: bool = True
+    DLP_DETECT_VIN: bool = True
+    DLP_DETECT_API_KEY: bool = True
+    DLP_API_KEY_PREFIXES: list[str] = ["sk-", "pk_", "AKIA", "ghp_"]
+
+
 settings = Settings()

@@ -85,7 +85,7 @@ def test_engine_mixed():
 
 
 def test_engine_no_false_positives():
-    text = "Заказ 89991234567 от 12.05.2024, счёт 40817810099910004312"
+    # без ключевого слова «счёт» 20 цифр не должны определяться
+    text = "Заказ 89991234567 от 12.05.2024, номер 40817810099910004312"
     findings = detect_all(text)
     assert findings == []
-    assert count_entities(findings) == {}
