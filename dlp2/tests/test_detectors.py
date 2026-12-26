@@ -89,3 +89,64 @@ def test_engine_no_false_positives():
     text = "Заказ 89991234567 от 12.05.2024, номер 40817810099910004312"
     findings = detect_all(text)
     assert findings == []
+
+
+def test_phone_continuous_plus7():
+    text = "Звони +79000000000 сейчас"
+    findings = detect_all(text)
+    phones = [f for f in findings if f.type == "phone"]
+    assert len(phones) == 1
+    assert phones[0].value == "+79000000000"
+    # пробел после номера не захвачен
+    assert text[phones[0].start + phones[0].length] == " "
+
+
+def test_phone_near_other_number():
+    text = "+7 900 000-00-00 2 экз"
+    findings = detect_all(text)
+    phones = [f for f in findings if f.type == "phone"]
+    assert len(phones) == 1
+    assert "2" not in phones[0].value
+
+
+def test_phone_8_continuous_with_keyword():
+    text = "телефон 89000000000"
+    findings = detect_all(text)
+    phones = [f for f in findings if f.type == "phone"]
+    assert len(phones) == 1
+
+
+def test_phone_paren_with_keyword():
+    text = "моб. (900) 000-00-00"
+    findings = detect_all(text)
+    phones = [f for f in findings if f.type == "phone"]
+    assert len(phones) == 1
+
+
+def test_phone_order_still_rejected():
+    text = "Номер заказа 89991234567"
+    findings = detect_all(text)
+    assert all(f.type != "phone" for f in findings)
+
+
+def test_phone_invisible_char_inside():
+    text = "тел +7\u200b900\u200b000\u200b00\u200b00"
+    findings = detect_all(text)
+    phones = [f for f in findings if f.type == "phone"]
+    assert len(phones) == 1
+
+
+def test_email_cyrillic_domain():
+    text = "Пиши на user@пример.рф"
+    findings = detect_all(text)
+    emails = [f for f in findings if f.type == "email"]
+    assert len(emails) == 1
+    assert "пример.рф" in emails[0].value
+
+
+def test_email_long_string_no_spaces_fast():
+    # длинная строка без пробелов вокруг, но с разделителями у email
+    text = "a" * 5000 + "<user@example.com>" + "b" * 5000
+    findings = detect_all(text)
+    emails = [f for f in findings if f.type == "email"]
+    assert len(emails) == 1
