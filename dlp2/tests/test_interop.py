@@ -1,4 +1,4 @@
-import pytest
+﻿import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main
@@ -47,20 +47,22 @@ def test_k2_mask_and_get_are_idempotent(client):
     assert fetched.json() == body
 
 
-def test_k2_block_returns_no_fragments(client):
+def test_k2_counterparty_is_not_block(client):
+    """Чёрный список и block удалены: текст проходит без block."""
     response = client.post(
         "/interop/v1/check",
         json={
-            "request_id": "req-block",
+            "request_id": "req-cp",
             "fragments": [{"id": "f1", "text": "ООО Рогатые Копыта"}],
         },
         headers=_headers(),
     )
     assert response.status_code == 202
-    result = client.get("/interop/v1/check/req-block", headers=_headers()).json()
+    result = client.get("/interop/v1/check/req-cp", headers=_headers()).json()
     assert result["status"] == "done"
-    assert result["verdict"] == "block"
-    assert result["fragments"] == []
+    assert result["verdict"] != "block"
+    assert result["fragments"]
+    assert result["fragments"][0]["id"] == "f1"
 
 
 def test_k2_duplicate_fragment_ids_rejected(client):
@@ -109,3 +111,4 @@ def test_k2_authentication_fails_closed(client):
 def test_k2_unknown_request_is_404(client):
     response = client.get("/interop/v1/check/unknown", headers=_headers())
     assert response.status_code == 404
+
