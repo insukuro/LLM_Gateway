@@ -1,11 +1,12 @@
-"""
+﻿"""
 Маскирование пакета фрагментов (K2).
 
-Единое пространство плейсхолдеров на один request_id:
-- одинаковое значение одного типа → один плейсхолдер;
-- разные значения → разные плейсхолдеры;
-- замена только по позициям находок;
-- entity_counts считает все вхождения.
+- единое пространство плейсхолдеров на request_id;
+- одинаковое значение одного типа -> один плейсхолдер;
+- замена только по позициям;
+- пересечения: закрываем весь общий участок одним плейсхолдером;
+- уже существующие {{DLP_...}} не изменяем;
+- после замены исходных значений не должно остаться.
 """
 
 from __future__ import annotations
@@ -16,10 +17,19 @@ from dataclasses import dataclass
 
 from app.detector.models import Finding
 
-# Чем выше число, тем «строже» тип (при равной длине побеждает больший приоритет)
 TYPE_PRIORITY: dict[str, int] = {
-    "phone": 20,
-    "email": 10,
+    "card": 100,
+    "bank_account": 90,
+    "snils": 80,
+    "inn": 70,
+    "ogrnip": 60,
+    "mhi_number": 50,
+    "phone": 40,
+    "email": 30,
+    "api_key": 20,
+    "vin": 15,
+    "mac_address": 10,
+    "ip_address": 5,
 }
 
 PLACEHOLDER_RE = re.compile(r"\{\{DLP_[A-Z0-9_]+\}\}")
@@ -27,7 +37,6 @@ PLACEHOLDER_RE = re.compile(r"\{\{DLP_[A-Z0-9_]+\}\}")
 
 @dataclass(frozen=True, slots=True)
 class FragmentFinding:
-    """Находка с привязкой к фрагменту."""
     fragment_id: str
     finding: Finding
 
@@ -37,25 +46,68 @@ def _overlaps(a: Finding, b: Finding) -> bool:
 
 
 def resolve_overlaps(findings: list[Finding]) -> list[Finding]:
-    """
-    Правило пересечений:
-    1) побеждает более длинная находка;
-    2) при равной длине — тип с большим TYPE_PRIORITY.
-    """
+    """Объединяет пересечения; тип у более длинной находки."""
     if not findings:
         return []
-
-    ordered = sorted(
-        findings,
-        key=lambda f: (-f.length, -TYPE_PRIORITY.get(f.type, 0), f.start),
-    )
-    accepted: list[Finding] = []
-    for candidate in ordered:
-        if any(_overlaps(candidate, kept) for kept in accepted):
+    ordered = sorted(findings, key=lambda f: (f.start, -f.length))
+    clusters: list[list[Finding]] = []
+    for f in ordered:
+        if not clusters:
+            clusters.append([f])
             continue
-        accepted.append(candidate)
+        cur_start = min(x.start for x in clusters[-1])
+        cur_end = max(x.end for x in clusters[-1])
+        if f.start < cur_end and cur_start < f.end:
+            clusters[-1].append(f)
+        else:
+            clusters.append([f])
+    result: list[Finding] = []
+    for group in clusters:
+        start = min(x.start for x in group)
+        end = max(x.end for x in group)
+        winner = max(group, key=lambda x: (x.length, TYPE_PRIORITY.get(x.type, 0)))
+        result.append(
+            Finding(type=winner.type, start=start, length=end - start, value=winner.value)
+        )
+    return result
 
-    return sorted(accepted, key=lambda f: f.start)
+
+def resolve_overlaps_with_text(text: str, findings: list[Finding]) -> list[Finding]:
+    """Как resolve_overlaps, value = весь закрытый участок текста."""
+    if not findings:
+        return []
+    ordered = sorted(findings, key=lambda f: (f.start, -f.length))
+    clusters: list[list[Finding]] = []
+    for f in ordered:
+        if not clusters:
+            clusters.append([f])
+            continue
+        cur_start = min(x.start for x in clusters[-1])
+        cur_end = max(x.end for x in clusters[-1])
+        if f.start < cur_end and cur_start < f.end:
+            clusters[-1].append(f)
+        else:
+            clusters.append([f])
+    result: list[Finding] = []
+    for group in clusters:
+        start = min(x.start for x in group)
+        end = max(x.end for x in group)
+        winner = max(group, key=lambda x: (x.length, TYPE_PRIORITY.get(x.type, 0)))
+        result.append(
+            Finding(type=winner.type, start=start, length=end - start, value=text[start:end])
+        )
+    return result
+
+
+def _placeholder_spans(text: str) -> list[tuple[int, int]]:
+    return [(m.start(), m.end()) for m in PLACEHOLDER_RE.finditer(text)]
+
+
+def _inside_placeholder(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    for ps, pe in spans:
+        if start >= ps and end <= pe:
+            return True
+    return False
 
 
 def _existing_placeholders(texts: list[str]) -> set[str]:
@@ -66,7 +118,6 @@ def _existing_placeholders(texts: list[str]) -> set[str]:
 
 
 def _make_placeholder(entity_type: str, index: int, used: set[str]) -> str:
-    """Генерирует уникальный плейсхолдер, не пересекающийся с уже существующими."""
     type_upper = entity_type.upper()
     while True:
         random_part = uuid.uuid4().hex[:4].upper()
@@ -80,26 +131,18 @@ def mask_package(
     fragments: list[dict[str, str]],
     findings_by_fragment: dict[str, list[Finding]],
 ) -> dict:
-    """
-    Маскирует весь пакет.
-
-    fragments: [{"id": "...", "text": "..."}, ...]
-    findings_by_fragment: {fragment_id: [Finding, ...]}
-
-    Возвращает:
-    {
-      "verdict": "allow" | "mask",
-      "fragments": [...],
-      "incident": {"detected": bool, "entity_counts": {...}}
-    }
-    """
-    # 1. Снимаем пересечения внутри каждого фрагмента
     cleaned: dict[str, list[Finding]] = {}
     for frag in fragments:
         fid = frag["id"]
-        cleaned[fid] = resolve_overlaps(findings_by_fragment.get(fid, []))
+        text = frag.get("text", "")
+        raw = findings_by_fragment.get(fid, [])
+        ph_spans = _placeholder_spans(text)
+        filtered = [
+            f for f in raw
+            if not _inside_placeholder(f.start, f.end, ph_spans)
+        ]
+        cleaned[fid] = resolve_overlaps_with_text(text, filtered)
 
-    # 2. Собираем все находки пакета
     all_findings: list[FragmentFinding] = []
     for frag in fragments:
         fid = frag["id"]
@@ -109,18 +152,13 @@ def mask_package(
     if not all_findings:
         return {
             "verdict": "allow",
-            "fragments": [
-                {"id": f["id"], "text": f.get("text", "")} for f in fragments
-            ],
+            "fragments": [{"id": f["id"], "text": f.get("text", "")} for f in fragments],
             "incident": {"detected": False, "entity_counts": {}},
         }
 
-    # 3. Единое пространство плейсхолдеров на пакет
-    # ключ: (type, exact value) → placeholder
     value_to_placeholder: dict[tuple[str, str], str] = {}
     type_counters: dict[str, int] = {}
     used_tokens = _existing_placeholders([f.get("text", "") for f in fragments])
-
     entity_counts: dict[str, int] = {}
 
     for item in all_findings:
@@ -133,7 +171,6 @@ def mask_package(
             )
         entity_counts[f.type] = entity_counts.get(f.type, 0) + 1
 
-    # 4. Замена по позициям (с конца, чтобы индексы не съезжали)
     text_by_id = {f["id"]: f.get("text", "") for f in fragments}
     findings_for_replace: dict[str, list[tuple[Finding, str]]] = {}
 
@@ -147,17 +184,21 @@ def mask_package(
         fid = frag["id"]
         text = text_by_id[fid]
         replacements = findings_for_replace.get(fid, [])
-        # с конца к началу
         replacements.sort(key=lambda x: x[0].start, reverse=True)
         for finding, placeholder in replacements:
             text = text[: finding.start] + placeholder + text[finding.end :]
         masked_fragments.append({"id": fid, "text": text})
 
+    original_values = [item.finding.value for item in all_findings if item.finding.value]
+    for frag in masked_fragments:
+        for value in original_values:
+            if value and value in frag["text"]:
+                raise RuntimeError(
+                    "masking integrity error: original value remains after replacement"
+                )
+
     return {
         "verdict": "mask",
         "fragments": masked_fragments,
-        "incident": {
-            "detected": True,
-            "entity_counts": entity_counts,
-        },
+        "incident": {"detected": True, "entity_counts": entity_counts},
     }
