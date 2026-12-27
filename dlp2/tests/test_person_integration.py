@@ -4,6 +4,7 @@ import importlib.util
 
 import pytest
 
+from app.core.config import settings
 from app.detector.person import PersonRecognizer, person_recognizer
 from app.detector.stub import decide_fragments
 
@@ -13,6 +14,13 @@ from app.detector.stub import decide_fragments
     reason="Install requirements-person.txt to run the real model test",
 )
 def test_real_person_model_masks_name(monkeypatch):
+    import socket
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Network access is forbidden")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(settings, "DLP_DETECT_PERSON", True)
     recognizer = PersonRecognizer()
     recognizer.load()
     assert recognizer.ready()

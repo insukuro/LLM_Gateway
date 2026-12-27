@@ -9,12 +9,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api_models import CheckRequest, Done, Failed, Pending
 from app.core.auth import ClientAuthenticator, hmac_key
 from app.core.config import settings
+from app.core.identifiers import identifiers_are_safe
 from app.core.limits import validate_request_limits
 from app.detector.engine import detect_all
 from app.detector.person import person_recognizer
@@ -116,7 +118,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     store = TaskStore(
         hmac_key(settings), settings.DLP_RESULT_TTL_SECONDS, settings.DLP_TOMBSTONE_TTL_SECONDS
     )
-    person_recognizer.load()
+    if settings.DLP_DETECT_PERSON:
+        person_recognizer.load()
     service = TaskService(store)
     application.state.tasks = service
     try:
@@ -180,7 +183,8 @@ def ready(request: Request) -> dict[str, str]:
     try:
         service: TaskService = request.app.state.tasks
         configured = config_ready()
-        healthy = configured and person_recognizer.ready() and detectors_ready() and service.ready()
+        person_ready = not settings.DLP_DETECT_PERSON or person_recognizer.ready()
+        healthy = configured and person_ready and detectors_ready() and service.ready()
     except Exception:
         healthy = False
         configured = True
@@ -199,8 +203,15 @@ def ready(request: Request) -> dict[str, str]:
     tags=["interop"],
 )
 async def check(request: Request, payload: CheckRequest, response: Response) -> JsonObject:
-    request.state.request_id = payload.request_id
     validate_request_limits(payload, settings)
+    safe_ids = await run_in_threadpool(
+        identifiers_are_safe,
+        [payload.request_id, *(fragment.id for fragment in payload.fragments)],
+        [fragment.text for fragment in payload.fragments],
+    )
+    if not safe_ids:
+        raise ApiError(400)
+    request.state.request_id = payload.request_id
     service: TaskService = request.app.state.tasks
     result = service.submit(request.state.principal, payload)
     response.status_code = {"pending": 202, "done": 200, "failed": 500}[result["status"]]

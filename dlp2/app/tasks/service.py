@@ -82,7 +82,9 @@ class TaskService:
         result, record = self.store.create_or_get(
             principal,
             request,
-            not self.closed and person_recognizer.loaded and self.inflight < capacity,
+            not self.closed
+            and (not settings.DLP_DETECT_PERSON or person_recognizer.loaded)
+            and self.inflight < capacity,
         )
         if record is None:
             return result

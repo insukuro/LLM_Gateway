@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,7 +19,7 @@ class Finding:
     type: str
     start: int
     length: int
-    value: str
+    value: str = field(repr=False)
 
     @property
     def end(self) -> int:

@@ -7,13 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class Fragment(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    id: str = Field(min_length=1)
-    text: str
+    id: str = Field(min_length=1, repr=False)
+    text: str = Field(repr=False)
 
 
 class CheckRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    request_id: str = Field(min_length=1)
+    request_id: str = Field(min_length=1, repr=False)
     fragments: list[Fragment] = Field(min_length=1)
 
 

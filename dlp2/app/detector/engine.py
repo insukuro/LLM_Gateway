@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from app.core.config import settings
+from app.detector.address import detect_address
+from app.detector.person import person_recognizer
 from app.detector.email_detector import detect_email
 from app.detector.format_detectors import (
     detect_api_key,
@@ -36,7 +38,10 @@ from app.detector.phone_detector import detect_phone
 
 def detect_all(text: str) -> list[Finding]:
     findings: list[Finding] = []
-
+    if settings.DLP_DETECT_PERSON:
+        findings.extend(person_recognizer.detect(text))
+    if settings.DLP_DETECT_ADDRESS:
+        findings.extend(detect_address(text))
     if getattr(settings, "DLP_DETECT_EMAIL", True):
         findings.extend(detect_email(text))
     if getattr(settings, "DLP_DETECT_PHONE", True):

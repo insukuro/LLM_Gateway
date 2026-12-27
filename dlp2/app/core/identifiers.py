@@ -1,0 +1,45 @@
+"""Keep sensitive values out of identifiers echoed by the API."""
+
+import re
+
+from app.detector.address import detect_address
+from app.detector.format_detectors import detect_api_key, detect_card, detect_snils
+from app.detector.person_rules import person_rules
+from app.detector.phone_detector import detect_phone
+
+_OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+_POSSIBLE_VALUE = re.compile(r"[0-9]{7,}|[A-Za-z0-9]{17}")
+
+
+def opaque_identifier(value: str) -> bool:
+    return bool(_OPAQUE.fullmatch(value)) and not any(
+        detector(value) for detector in (detect_api_key, detect_card, detect_snils, detect_phone)
+    )
+
+
+def safe_error_id(value: str | None) -> str | None:
+    # Errors can occur before the request body has been validated.
+    return value if value and opaque_identifier(value) and not _POSSIBLE_VALUE.search(value) else None
+
+
+def identifiers_are_safe(ids: list[str], texts: list[str]) -> bool:
+    if any(_OPAQUE.fullmatch(value) and not opaque_identifier(value) for value in ids):
+        return False
+    if any(not opaque_identifier(value) and (person_rules(value) or detect_address(value))
+           for value in ids):
+        return False
+    unusual = [
+        value for value in ids if not opaque_identifier(value) or _POSSIBLE_VALUE.search(value)
+    ]
+    if not unusual:
+        return all(opaque_identifier(value) for value in ids)
+    # Check the actual findings in context, including model-only names.
+    from app.detector.engine import detect_all
+
+    return not any(
+        finding.value in identifier
+        for text in texts
+        for finding in detect_all(text)
+        if finding.value
+        for identifier in ids
+    )

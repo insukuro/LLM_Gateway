@@ -8,6 +8,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.detector.models import Finding
+from app.detector.person_rules import person_rules, validated_model_name
 
 
 class PersonRecognizer:
@@ -50,14 +51,21 @@ class PersonRecognizer:
             raise RuntimeError("Person recognition is unavailable")
         # spaCy's vocabulary otherwise retains new input strings across requests.
         # Memory zones cannot be nested or shared by concurrent calls.
+        findings = person_rules(text)
         with self._lock, self._pipeline.memory_zone():
             doc = self._pipeline(text)
-            findings = [
-                Finding(type="person", start=ent.start_char, length=len(ent.text), value=ent.text)
+            candidates = [
+                Finding("person", ent.start_char, len(ent.text), ent.text)
                 for ent in doc.ents
-                if ent.label_ in {"PER", "PERSON"}
+                if ent.label_ in {"PER", "PERSON"} and validated_model_name(ent.text)
             ]
             del doc
+        # Identical spans from the two sources describe one occurrence.
+        spans = {(f.start, f.end) for f in findings}
+        for candidate in candidates:
+            if (candidate.start, candidate.end) not in spans:
+                findings.append(candidate)
+                spans.add((candidate.start, candidate.end))
         return findings
 
 

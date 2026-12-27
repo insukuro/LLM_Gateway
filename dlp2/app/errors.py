@@ -1,8 +1,10 @@
 """Safe, shared API errors. Messages must never include request content."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi.responses import JSONResponse
+
+from app.core.identifiers import safe_error_id
 
 ERRORS: dict[int, tuple[str, str]] = {
     400: ("INVALID_REQUEST", "Request does not match the API contract"),
@@ -21,8 +23,11 @@ CONFIGURATION_ERROR = "Service configuration is invalid"
 @dataclass
 class ApiError(Exception):
     status_code: int
-    request_id: str | None = None
+    request_id: str | None = field(default=None, repr=False)
     safe_message: str | None = None
+
+    def __str__(self) -> str:
+        return ERRORS.get(self.status_code, ERRORS[500])[1]
 
 
 def error_response(
@@ -32,7 +37,7 @@ def error_response(
     return JSONResponse(
         status_code=status_code,
         content={
-            "request_id": request_id,
+            "request_id": safe_error_id(request_id),
             "status": "failed",
             "error": {"code": code, "message": safe_message or message},
         },

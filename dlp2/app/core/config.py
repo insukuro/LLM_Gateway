@@ -31,6 +31,19 @@ class Settings(BaseSettings):
     DLP_TLS_SERVER_NAME: str | None = None
     DLP_HTTPS_PORT: int = Field(default=443, ge=1, le=65535)
     DLP_PERSON_MODEL: str = "ru_core_news_sm"
+    DLP_DETECT_PERSON: bool = False
+    DLP_DETECT_ADDRESS: bool = False
+    DLP_PERSON_CONTEXT_WORDS: list[str] = ["фио", "гражданин", "гражданка", "директор"]
+    DLP_ADDRESS_STREET_MARKERS: list[str] = ["ул", "улица", "проспект", "пр", "переулок", "пер", "шоссе"]
+    DLP_ADDRESS_HOUSE_MARKERS: list[str] = ["д", "дом"]
+    DLP_ADDRESS_APARTMENT_MARKERS: list[str] = ["кв", "квартира"]
+    DLP_ADDRESS_CITY_MARKERS: list[str] = ["г", "город"]
+    DLP_ADDRESS_CITIES: list[str] = [
+        "москва", "санкт-петербург", "казань", "новосибирск", "екатеринбург",
+        "нижний новгород", "самара", "омск", "уфа", "пермь", "ростов-на-дону",
+        "краснодар", "воронеж", "волгоград", "челябинск",
+    ]
+    DLP_ADDRESS_MAX_STREET_WORDS: int = Field(default=5, ge=1, le=12)
 
     # Включение/выключение детекторов
     DLP_DETECT_EMAIL: bool = True

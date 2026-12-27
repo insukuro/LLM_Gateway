@@ -16,13 +16,20 @@ HEADERS = {"Authorization": "Bearer test-only-secret"}
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, request):
     monkeypatch.setattr(main.settings, "DLP_SERVICE_TOKEN", "test-only-secret")
+    for entity_type in getattr(request, "param", []):
+        monkeypatch.setattr(main.settings, f"DLP_DETECT_{entity_type.upper()}", True)
     with TestClient(main.app) as test_client:
         yield test_client
 
 
-@pytest.mark.parametrize("example", EXAMPLES, ids=[e["name"] for e in EXAMPLES])
+@pytest.mark.parametrize(
+    ("example", "client"),
+    [(e, e.get("enabled_types", [])) for e in EXAMPLES],
+    indirect=["client"],
+    ids=[e["name"] for e in EXAMPLES],
+)
 def test_example(client, example):
     request = example["request"]
     expected = example["expected"]

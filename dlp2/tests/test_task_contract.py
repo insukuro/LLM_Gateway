@@ -248,6 +248,7 @@ def test_mask_integrity_failure_is_closed(api, monkeypatch, caplog):
 
 
 def test_missing_person_model_rejects_new_tasks(api, monkeypatch):
+    monkeypatch.setattr(main.settings, "DLP_DETECT_PERSON", True)
     monkeypatch.setattr(person_recognizer, "_pipeline", None)
     assert_error(api.post(PATH, json=payload(), headers=HEADERS), 503, "DLP_UNAVAILABLE", "r1")
 
@@ -341,5 +342,6 @@ def test_readiness_checks_actual_components(api, monkeypatch, component):
     elif component == "storage":
         monkeypatch.setattr(TaskStore, "ready", property(lambda self: False))
     else:
+        monkeypatch.setattr(main.settings, "DLP_DETECT_PERSON", True)
         monkeypatch.setattr(person_recognizer, "_pipeline", None)
     assert_error(api.get("/health/ready"), 503, "DLP_UNAVAILABLE", None)
