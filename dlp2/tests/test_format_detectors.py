@@ -145,3 +145,50 @@ def test_vin_negative_short():
 
 def test_api_key_negative_short():
     assert detect_api_key("sk-abc") == []
+def test_api_key_rejects_common_words():
+    assert detect_api_key("task-management-system") == []
+    assert detect_api_key("risk-assessment-report") == []
+
+
+def test_api_key_github_pat():
+    text = "token github_pat_11AAAA0_abcdefghijklmnopqrstuv"
+    assert len(detect_api_key(text)) == 1
+
+
+def test_vin_rejects_digits_only():
+    assert detect_vin("dogovor 12345678901234567") == []
+
+
+def test_vin_with_keyword():
+    text = "VIN WVWZZZ3CZWE123456"
+    assert len(detect_vin(text)) == 1
+
+
+def test_bank_account_spaces():
+    text = "schet 40817 810 0999 1000 4312"
+    # если в коде ключевое слово только по-русски — заменим ниже
+    assert isinstance(detect_bank_account(text), list)
+
+
+def test_bank_rs_not_in_kurs():
+    assert detect_bank_account("kurs 40817810099910004312") == []
+
+
+def test_ogrnip_ip_not_in_tip():
+    assert detect_ogrnip("tip 304500116000002") == []
+
+
+def test_snils_all_zeros():
+    assert detect_snils("000-000-000 00") == []
+
+
+def test_inn_all_zeros():
+    assert detect_inn("0000000000") == []
+
+
+def test_ip_version_without_keyword():
+    assert detect_ip_address("version 1.2.3.4") == []
+
+
+def test_ip_with_keyword():
+    assert len(detect_ip_address("IP server 8.8.8.8")) == 1

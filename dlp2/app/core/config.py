@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     DLP_DETECT_MAC_ADDRESS: bool = True
     DLP_DETECT_VIN: bool = True
     DLP_DETECT_API_KEY: bool = True
-    DLP_API_KEY_PREFIXES: list[str] = ["sk-", "pk_", "AKIA", "ghp_"]
+    DLP_API_KEY_PREFIXES: list[str] = ["sk-", "pk_", "AKIA", "ghp_", "github_pat_", "xoxb-"]
 
 
 settings = Settings()
