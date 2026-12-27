@@ -1,0 +1,2 @@
+\getenv pw APP_PASSWORD
+CREATE ROLE lk_app LOGIN PASSWORD :'pw';

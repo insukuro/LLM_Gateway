@@ -1,0 +1,31 @@
+# Для стенда с реальными сервисами. При пустых переменных Compose завершится с ошибкой.
+services:
+  api:
+    environment:
+      ROUTER_BASE_URL: ${ROUTER_BASE_URL:?}
+    networks: [default, router]
+  worker:
+    environment:
+      ROUTER_BASE_URL: ${ROUTER_BASE_URL:?}
+    depends_on: !override
+      db: {condition: service_healthy}
+    networks: [default, router]
+  events:
+    environment:
+      EVENTS_REDIS_URL: ${EVENTS_REDIS_URL:?}
+    depends_on: !override
+      db: {condition: service_healthy}
+    networks: [default, stream]
+  router-stub:
+    profiles: [local]
+  events-redis:
+    profiles: [local]
+  events-init:
+    profiles: [local]
+networks:
+  router:
+    external: true
+    name: ${ROUTER_NETWORK:?}
+  stream:
+    external: true
+    name: ${EVENTS_NETWORK:?}

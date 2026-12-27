@@ -1,0 +1,212 @@
+"""Служебные команды для владельца базы. Никаких паролей в аргументах процесса."""
+
+import argparse
+import signal
+import sys
+from getpass import getpass
+from threading import Event
+from typing import get_args
+from uuid import UUID, uuid4
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.accounts import acceptable, hasher, normalize
+from app.schemas import Permission
+from app.settings import DatabaseSettings
+
+
+def owner_role(db: Connection, actor: UUID, *, recovery: bool = False) -> UUID:
+    role = db.scalar(
+        text("""
+            SELECT roles.id
+            FROM users
+            JOIN user_roles ON users.id = user_id
+            JOIN roles ON roles.id = role_id
+            WHERE users.id = :actor AND (users.active OR :recovery)
+              AND roles.protected AND roles.name = 'owner'
+        """),
+        dict(actor=actor, recovery=recovery),
+    )
+    if role is None:
+        raise ValueError("Укажите UUID владельца")
+    return role
+
+
+def audit(db: Connection, actor: UUID, action: str, target: UUID) -> None:
+    db.execute(
+        text("""
+            INSERT INTO audit_log (id, actor_id, action, target_id, outcome)
+            VALUES (:id, :actor, :action, :target, 'allowed')
+        """),
+        dict(id=uuid4(), actor=actor, action=action, target=target),
+    )
+
+
+def bootstrap(db: Connection, username: str, password: str) -> None:
+    name = normalize(username)
+    if not name or not acceptable(password):
+        raise ValueError("Укажите имя и пароль длиной 12–256 символов")
+    user_id = uuid4()
+    owner = uuid4()
+    everyone = uuid4()
+
+    # При одновременном запуске двух экземпляров владелец должен появиться один раз.
+    db.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
+    if db.scalar(text("SELECT EXISTS(SELECT FROM users)")):
+        raise ValueError("Первый администратор уже создан")
+    db.execute(
+        text("INSERT INTO users (id, username, password_hash) VALUES (:id, :name, :hash)"),
+        dict(id=user_id, name=name, hash=hasher.hash(password)),
+    )
+    db.execute(
+        text("""
+            INSERT INTO roles (id, name, position, protected)
+            VALUES (:id, :name, :pos, true)
+        """),
+        [
+            dict(id=owner, name="owner", pos=1000),
+            dict(id=everyone, name="@everyone", pos=0),
+        ],
+    )
+    db.execute(
+        text("INSERT INTO user_roles VALUES (:uid, :role)"),
+        [dict(uid=user_id, role=role_id) for role_id in (owner, everyone)],
+    )
+
+    # Даже владельцу право чтения чужих чатов выдаётся отдельно.
+    db.execute(
+        text("INSERT INTO role_permissions VALUES (:role, :key, 'allow')"),
+        [
+            dict(role=owner, key=permission)
+            for permission in get_args(Permission)
+            if permission != "chat.read_any"
+        ],
+    )
+    audit(db, user_id, "bootstrap", user_id)
+
+
+def reset_demo(db: Connection, actor: UUID, user: UUID) -> None:
+    owner_role(db, actor)
+    if not db.scalar(text("SELECT 1 FROM users WHERE id = :id"), dict(id=user)):
+        raise ValueError("Неизвестный пользователь")
+    db.execute(
+        text("UPDATE demo_usage SET used_chars = 0 WHERE user_id = :id"), dict(id=user)
+    )
+    audit(db, actor, "demo_reset", user)
+
+
+def set_history_access(db: Connection, actor: UUID, grant: bool) -> None:
+    """Отдельное назначение для защищённой роли владельца. По умолчанию права нет."""
+    db.execute(text("UPDATE rbac_revision SET version = version + 1"))
+    role = owner_role(db, actor)
+    if grant:
+        db.execute(
+            text("""
+                INSERT INTO role_permissions VALUES (:role, 'chat.read_any', 'allow')
+                ON CONFLICT(role_id, permission_key) DO UPDATE SET effect = 'allow'
+            """),
+            dict(role=role),
+        )
+    else:
+        db.execute(
+            text("""
+                DELETE FROM role_permissions
+                WHERE role_id = :role AND permission_key = 'chat.read_any'
+            """),
+            dict(role=role),
+        )
+    audit(db, actor, "grant_history" if grant else "revoke_history", role)
+
+
+def recover_owner(db: Connection, actor: UUID, password: str) -> None:
+    if not acceptable(password):
+        raise ValueError("Укажите временный пароль длиной 12–256 символов")
+    owner_role(db, actor, recovery=True)
+    db.execute(
+        text("""
+            UPDATE users
+            SET active = true, password_hash = :encoded, must_change_password = true,
+                authz_version = authz_version + 1
+            WHERE id = :actor
+        """),
+        dict(actor=actor, encoded=hasher.hash(password)),
+    )
+    audit(db, actor, "owner_recovery", actor)
+
+
+def cleanup(db: Connection) -> None:
+    db.execute(text("SELECT public.expire_lk_data()"))
+
+
+def run_cleanup_loop(engine: Engine) -> None:
+    """Каждый проход открывает отдельную транзакцию. Во время ожидания база свободна."""
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+
+    while not stop.is_set():
+        try:
+            with engine.begin() as db:
+                db.execute(text("SET LOCAL lock_timeout='3s'"))
+                cleanup(db)
+            stop.wait(3600)
+        except SQLAlchemyError:
+            print('{"service":"lk","event":"cleanup_failed","code":"DATABASE"}', flush=True)
+            stop.wait(60)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("bootstrap", help="Создать первого владельца")
+    clean = commands.add_parser("cleanup", help="Удалить данные с истёкшим сроком хранения")
+    clean.add_argument("--watch", action="store_true", help="Повторять очистку каждый час")
+
+    for action in ("reset-demo", "grant-history", "revoke-history", "recover-owner"):
+        command = commands.add_parser(action)
+        command.add_argument("actor", type=UUID)
+        if action == "reset-demo":
+            command.add_argument("user", type=UUID)
+
+    args = parser.parse_args()
+    engine = create_engine(
+        str(DatabaseSettings().database_url), hide_parameters=True, pool_pre_ping=True
+    )
+
+    if args.command == "cleanup" and args.watch:
+        try:
+            run_cleanup_loop(engine)
+        finally:
+            engine.dispose()
+        return
+
+    with engine.begin() as db:
+        match args.command:
+            case "bootstrap":
+                # На стенде две строки приходят из закрытого файла через stdin.
+                if sys.stdin.isatty():
+                    username = input("Логин: ")
+                    password = getpass("Временный пароль: ")
+                else:
+                    username = input()
+                    password = input()
+                bootstrap(db, username, password)
+            case "cleanup":
+                cleanup(db)
+            case "reset-demo":
+                reset_demo(db, args.actor, args.user)
+            case "recover-owner":
+                recover_owner(db, args.actor, getpass("Новый временный пароль: "))
+            case "grant-history" | "revoke-history":
+                set_history_access(db, args.actor, args.command == "grant-history")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except EOFError:
+        raise SystemExit("Ожидаются логин и пароль на отдельных строках") from None
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
