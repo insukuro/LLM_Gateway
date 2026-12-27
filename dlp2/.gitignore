@@ -1,4 +1,9 @@
 .env
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
 .venv/
 venv/
 __pycache__/

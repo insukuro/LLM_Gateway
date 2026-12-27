@@ -14,10 +14,12 @@ import argparse
 import json
 import os
 import random
+import ssl
 import sys
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -25,6 +27,19 @@ EXAMPLES_PATH = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "k2
 POLL_START_S = 0.25
 POLL_MAX_S = 1.0
 DEADLINE_S = 20.0
+
+
+def valid_service_url(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+    except ValueError:
+        return False
+    if not hostname or parsed.username or parsed.password:
+        return False
+    return parsed.scheme == "https" or (
+        parsed.scheme == "http" and hostname in {"localhost", "127.0.0.1", "::1"}
+    )
 
 
 def poll(client: httpx.Client, request_id: str) -> dict:
@@ -44,8 +59,11 @@ def poll(client: httpx.Client, request_id: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default=os.getenv("DLP_URL", "http://127.0.0.1:8000"))
+    parser.add_argument("--url", default=os.getenv("DLP_URL", "https://localhost"))
     args = parser.parse_args()
+    if not valid_service_url(args.url):
+        print("Используйте HTTPS или HTTP на loopback для локальной разработки", file=sys.stderr)
+        return 2
 
     token = os.getenv("DLP_SERVICE_TOKEN")
     if not token:
@@ -56,7 +74,8 @@ def main() -> int:
     failures = 0
     headers = {"Authorization": f"Bearer {token}"}
 
-    with httpx.Client(base_url=args.url, headers=headers, timeout=5.0) as client:
+    tls = ssl.create_default_context(cafile=os.getenv("DLP_TLS_CA_FILE") or None)
+    with httpx.Client(base_url=args.url, headers=headers, timeout=5.0, verify=tls) as client:
         for example in examples:
             request = dict(example["request"])
             # Новый request_id на каждый запуск, чтобы повтор не давал 409.

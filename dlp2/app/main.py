@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.api_models import CheckRequest, Done, Failed, Pending
 from app.core.auth import ClientAuthenticator, hmac_key
 from app.core.config import settings
+from app.core.limits import validate_request_limits
 from app.detector.engine import detect_all
 from app.detector.person import person_recognizer
 from app.errors import CONFIGURATION_ERROR, ApiError, error_response
@@ -55,21 +56,31 @@ class RequestGuard:
                 return
             scope.setdefault("state", {})["principal"] = principal
             if method == "POST":
-                chunks: list[bytes] = []
-                size = 0
+                lengths = [value for name, value in scope["headers"] if name == b"content-length"]
+                if lengths:
+                    if len(lengths) != 1 or not lengths[0].isdigit():
+                        await error_response(400)(scope, receive, send)
+                        return
+                    # Compare as decimal strings to avoid parsing an unbounded integer.
+                    declared = lengths[0].lstrip(b"0") or b"0"
+                    maximum = str(settings.DLP_MAX_REQUEST_BYTES).encode()
+                    if (len(declared), declared) > (len(maximum), maximum):
+                        await error_response(413)(scope, receive, send)
+                        return
+                buffer = bytearray()
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
                         return
                     chunk = message.get("body", b"")
-                    size += len(chunk)
-                    if size > settings.DLP_MAX_REQUEST_BYTES:
+                    if len(chunk) > settings.DLP_MAX_REQUEST_BYTES - len(buffer):
                         await error_response(413)(scope, receive, send)
                         return
-                    chunks.append(chunk)
+                    buffer.extend(chunk)
                     if not message.get("more_body", False):
                         break
-                body = b"".join(chunks)
+                body = bytes(buffer)
+                buffer.clear()
                 delivered = False
                 original_receive = receive
 
@@ -132,6 +143,11 @@ async def api_error(_: Request, exc: ApiError) -> Response:
 async def validation_error(_: Request, exc: RequestValidationError) -> Response:
     body = exc.body
     request_id = body.get("request_id") if isinstance(body, dict) else None
+    if isinstance(request_id, str):
+        try:
+            request_id.encode("utf-8")
+        except UnicodeEncodeError:
+            request_id = None
     return error_response(400, request_id if isinstance(request_id, str) and request_id else None)
 
 
@@ -184,6 +200,7 @@ def ready(request: Request) -> dict[str, str]:
 )
 async def check(request: Request, payload: CheckRequest, response: Response) -> JsonObject:
     request.state.request_id = payload.request_id
+    validate_request_limits(payload, settings)
     service: TaskService = request.app.state.tasks
     result = service.submit(request.state.principal, payload)
     response.status_code = {"pending": 202, "done": 200, "failed": 500}[result["status"]]

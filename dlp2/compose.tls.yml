@@ -1,0 +1,40 @@
+services:
+  dlp2:
+    build: .
+    env_file:
+      - ${DLP_ENV_FILE:-.env}
+    environment:
+      DLP_TLS_CERT_FILE: /run/dlp-tls/server.crt
+      DLP_TLS_KEY_FILE: /run/dlp-tls/server.key
+      DLP_TLS_CA_FILE: /run/dlp-tls/ca.crt
+      DLP_TLS_SERVER_NAME: ${DLP_TLS_SERVER_NAME:?Set the Router-facing DNS name}
+      DLP_HTTPS_PORT: "443"
+    ports:
+      - "${DLP_PUBLISH_ADDRESS:-0.0.0.0}:${DLP_PUBLISH_PORT:-443}:443"
+    volumes:
+      - type: bind
+        source: ${DLP_TLS_CERT_HOST_PATH:?Set the certificate path}
+        target: /run/dlp-tls/server.crt
+        read_only: true
+      - type: bind
+        source: ${DLP_TLS_KEY_HOST_PATH:?Set the private key path}
+        target: /run/dlp-tls/server.key
+        read_only: true
+      - type: bind
+        source: ${DLP_TLS_CA_HOST_PATH:?Set the trusted CA path}
+        target: /run/dlp-tls/ca.crt
+        read_only: true
+    networks:
+      - isolated
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "443"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+networks:
+  isolated:
+    internal: true

@@ -21,7 +21,15 @@ class Settings(BaseSettings):
     DLP_PROCESSING_TIMEOUT_SECONDS: float = Field(default=18, gt=0, le=18)
     DLP_QUEUE_SIZE: int = Field(default=32, gt=0)
     DLP_WORKERS: int = Field(default=4, gt=0)
-    DLP_MAX_REQUEST_BYTES: int = Field(default=1_048_576, gt=0)
+    DLP_MAX_REQUEST_BYTES: int = Field(default=1_048_576, ge=524_288)
+    DLP_MAX_FRAGMENTS: int = Field(default=100, ge=25)
+    DLP_MAX_TEXT_BYTES: int = Field(default=65_536, ge=65_536)
+    DLP_TLS_CERT_FILE: str | None = None
+    DLP_TLS_KEY_FILE: str | None = Field(default=None, repr=False)
+    DLP_TLS_KEY_PASSWORD: SecretStr | None = None
+    DLP_TLS_CA_FILE: str | None = None
+    DLP_TLS_SERVER_NAME: str | None = None
+    DLP_HTTPS_PORT: int = Field(default=443, ge=1, le=65535)
     DLP_PERSON_MODEL: str = "ru_core_news_sm"
 
     # Включение/выключение детекторов
