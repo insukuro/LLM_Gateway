@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,7 +14,12 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     DLP_SERVICE_TOKEN: str | None = None
     DLP_DATABASE_PATH: str = "data/tasks.sqlite3"
-    DLP_RESULT_TTL_SECONDS: int = 1800
+    DLP_RESULT_TTL_SECONDS: int = Field(default=1800, gt=0)
+    DLP_PROCESSING_TIMEOUT_SECONDS: float = Field(default=18, gt=0, le=18)
+    DLP_QUEUE_SIZE: int = Field(default=32, gt=0)
+    DLP_WORKERS: int = Field(default=4, gt=0)
+    DLP_MAX_REQUEST_BYTES: int = Field(default=1_048_576, gt=0)
+    DLP_PERSON_MODEL: str = "ru_core_news_sm"
 
     # Включение/выключение детекторов
     DLP_DETECT_EMAIL: bool = True

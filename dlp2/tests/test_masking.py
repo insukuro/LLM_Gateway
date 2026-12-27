@@ -1,6 +1,6 @@
 ﻿"""Тесты маскирования полного пакета фрагментов."""
 
-from app.detector.masking import mask_package, resolve_overlaps
+from app.detector.masking import resolve_overlaps
 from app.detector.models import Finding
 from app.detector.stub import decide_fragments
 

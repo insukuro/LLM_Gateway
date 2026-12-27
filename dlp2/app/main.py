@@ -1,505 +1,228 @@
+"""K2 interoperability API."""
+
 from __future__ import annotations
 
-import hashlib
 import hmac
-import json
+import re
 import sqlite3
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.openapi.utils import get_openapi
+from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api_models import CheckRequest, Done, Failed, Pending
 from app.core.config import settings
-from app.detector.stub import decide_fragments
-
-bearer_scheme = HTTPBearer(auto_error=False)
-
-
-class Fragment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: str = Field(min_length=1)
-    text: str
-
-
-class CheckRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    request_id: str = Field(min_length=1)
-    fragments: list[Fragment] = Field(min_length=1)
-
-class Pending(BaseModel):
-    request_id: str = Field(min_length=1)
-    status: Literal["pending"] = "pending"
-
-
-class Incident(BaseModel):
-    detected: bool
-    entity_counts: dict[str, int]
-
-
-class FailedError(BaseModel):
-    code: str = Field(min_length=1)
-    message: str = Field(min_length=1)
-
-
-class Failed(BaseModel):
-    request_id: str = Field(min_length=1)
-    status: Literal["failed"] = "failed"
-    error: FailedError
-    expires_at: str | None = None
-
-
-class Done(BaseModel):
-    request_id: str = Field(min_length=1)
-    status: Literal["done"] = "done"
-    verdict: Literal["allow", "mask", "block"]
-    fragments: list[Fragment]
-    incident: Incident
-    expires_at: str | None = None
-
-
+from app.detector.engine import detect_all
+from app.detector.person import person_recognizer
+from app.errors import ApiError, error_response
+from app.tasks.service import TaskService
+from app.tasks.store import JsonObject, TaskStore
 
 DATABASE_PATH = Path(settings.DLP_DATABASE_PATH)
+CHECK_PATH = "/interop/v1/check"
 
 
-def _connection() -> sqlite3.Connection:
-    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DATABASE_PATH, timeout=10)
-    connection.row_factory = sqlite3.Row
-    return connection
+class RequestGuard:
+    """Authenticate before consuming the body and enforce a streaming size limit."""
 
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-def _init_database() -> None:
-    with _connection() as connection:
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS checks (
-                principal TEXT NOT NULL,
-                request_id TEXT NOT NULL,
-                payload_sha256 TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                PRIMARY KEY (principal, request_id)
-            )
-            """
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        method = scope["method"]
+        protected = (path == CHECK_PATH and method == "POST") or (
+            re.fullmatch(r"/interop/v1/check/[^/]+", path) is not None and method == "GET"
         )
+        if protected:
+            headers = dict(scope["headers"])
+            authorization = headers.get(b"authorization", b"")
+            scheme, _, token = authorization.partition(b" ")
+            configured = settings.DLP_SERVICE_TOKEN
+            if not scheme.lower() == b"bearer" or not token:
+                await error_response(401)(scope, receive, send)
+                return
+            if not configured:
+                await error_response(503)(scope, receive, send)
+                return
+            if not hmac.compare_digest(token, configured.encode()):
+                await error_response(401)(scope, receive, send)
+                return
+            if method == "POST":
+                chunks: list[bytes] = []
+                size = 0
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    chunk = message.get("body", b"")
+                    size += len(chunk)
+                    if size > settings.DLP_MAX_REQUEST_BYTES:
+                        await error_response(413)(scope, receive, send)
+                        return
+                    chunks.append(chunk)
+                    if not message.get("more_body", False):
+                        break
+                body = b"".join(chunks)
+                delivered = False
+                original_receive = receive
 
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
-                principal TEXT NOT NULL,
-                request_id TEXT NOT NULL,
-                payload_sha256 TEXT NOT NULL,
-                status TEXT NOT NULL
-                    CHECK (status IN ('pending', 'done', 'failed')),
-                input_json TEXT,
-                result_json TEXT,
-                error_json TEXT,
-                created_at TEXT NOT NULL,
-                expires_at TEXT,
-                PRIMARY KEY (principal, request_id)
-            )
-            """
-        )
+                async def replay() -> Message:
+                    nonlocal delivered
+                    if not delivered:
+                        delivered = True
+                        return {"type": "http.request", "body": body, "more_body": False}
+                    return await original_receive()
 
+                receive = replay
+        started = False
 
+        async def safe_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
 
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _format_utc(value: datetime) -> str:
-    return value.isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def _authenticate(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-) -> str:
-    configured_token = settings.DLP_SERVICE_TOKEN
-    if not configured_token:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "DLP_NOT_CONFIGURED", "message": "Service authentication is not configured"},
-        )
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "UNAUTHORIZED", "message": "Service authentication required"},
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not hmac.compare_digest(credentials.credentials, configured_token):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "UNAUTHORIZED", "message": "Invalid service credentials"},
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    # MVP has one configured trusted caller: Router.
-    return "router"
-
-
-def _payload_digest(request: CheckRequest) -> str:
-    canonical = json.dumps(
-        request.model_dump(mode="json"),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
-
-
-def _create_task(principal: str, request: CheckRequest) -> dict:
-    digest = _payload_digest(request)
-    now = _utc_now()
-    now_text = _format_utc(now)
-
-    input_json = json.dumps(
-        request.model_dump(mode="json"),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-
-    with _connection() as connection:
-        connection.execute("BEGIN IMMEDIATE")
-
-        existing = connection.execute(
-            """
-            SELECT payload_sha256, status, result_json, error_json, expires_at
-            FROM tasks
-            WHERE principal = ? AND request_id = ?
-            """,
-            (principal, request.request_id),
-        ).fetchone()
-
-        if existing is not None:
-            if not hmac.compare_digest(existing["payload_sha256"], digest):
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "code": "REQUEST_ID_CONFLICT",
-                        "message": "Request identifier is already in use",
-                    },
-                )
-
-            expires_at = existing["expires_at"]
-
-            if expires_at is not None:
-                expires = datetime.fromisoformat(
-                    expires_at.replace("Z", "+00:00")
-                )
-                if now >= expires:
-                    raise HTTPException(
-                        status_code=410,
-                        detail={
-                            "code": "RESULT_EXPIRED",
-                            "message": "The result has expired",
-                        },
-                    )
-
-            if existing["status"] == "done":
-                return json.loads(existing["result_json"])
-
-            if existing["status"] == "failed":
-                return {
-                    "request_id": request.request_id,
-                    "status": "failed",
-                    "error": json.loads(existing["error_json"]),
-                    "expires_at": expires_at,
-                }
-
-            return {
-                "request_id": request.request_id,
-                "status": "pending",
-                "_created": False,
-            }
-
-        connection.execute(
-            """
-            INSERT INTO tasks (
-                principal,
-                request_id,
-                payload_sha256,
-                status,
-                input_json,
-                result_json,
-                error_json,
-                created_at,
-                expires_at
-            )
-            VALUES (?, ?, ?, 'pending', ?, NULL, NULL, ?, NULL)
-            """,
-            (
-                principal,
-                request.request_id,
-                digest,
-                input_json,
-                now_text,
-            ),
-        )
-
-    return {
-        "request_id": request.request_id,
-        "status": "pending",
-        "_created": True,
-    }
-
-
-def _process_task(principal: str, request_id: str) -> None:
-    with _connection() as connection:
-        row = connection.execute(
-            """
-            SELECT input_json
-            FROM tasks
-            WHERE principal = ? AND request_id = ? AND status = 'pending'
-            """,
-            (principal, request_id),
-        ).fetchone()
-
-    if row is None or row["input_json"] is None:
-        return
-
-    try:
-        request = CheckRequest.model_validate_json(row["input_json"])
-
-        decision = decide_fragments(
-            [fragment.model_dump() for fragment in request.fragments]
-        )
-
-        expires_at = _format_utc(
-            _utc_now() + timedelta(seconds=settings.DLP_RESULT_TTL_SECONDS)
-        )
-
-        result = {
-            "request_id": request_id,
-            "status": "done",
-            "verdict": decision["verdict"],
-            "fragments": decision["fragments"],
-            "incident": decision["incident"],
-            "expires_at": expires_at,
-        }
-
-        # Проверяем структуру результата перед сохранением.
-        Done.model_validate(result)
-
-        with _connection() as connection:
-            connection.execute(
-                """
-                UPDATE tasks
-                SET status = 'done',
-                    input_json = NULL,
-                    result_json = ?,
-                    error_json = NULL,
-                    expires_at = ?
-                WHERE principal = ?
-                  AND request_id = ?
-                  AND status = 'pending'
-                  AND input_json IS NOT NULL
-                """,
-                (
-                    json.dumps(result, ensure_ascii=False),
-                    expires_at,
-                    principal,
-                    request_id,
-                ),
+        try:
+            await self.app(scope, receive, safe_send)
+        except Exception:
+            if started:
+                raise
+            await error_response(500, scope.get("state", {}).get("request_id"))(
+                scope, receive, send
             )
 
-    except Exception:
-        # Не сохраняем текст исключения: в нём могут быть чувствительные данные.
-        expires_at = _format_utc(
-            _utc_now() + timedelta(seconds=settings.DLP_RESULT_TTL_SECONDS)
-        )
-
-        error = {
-            "code": "PROCESSING_FAILED",
-            "message": "Task processing failed",
-        }
-
-        with _connection() as connection:
-            connection.execute(
-                """
-                UPDATE tasks
-                SET status = 'failed',
-                    input_json = NULL,
-                    result_json = NULL,
-                    error_json = ?,
-                    expires_at = ?
-                WHERE principal = ?
-                  AND request_id = ?
-                  AND status = 'pending'
-                  AND input_json IS NOT NULL
-                """,
-                (
-                    json.dumps(error, ensure_ascii=False),
-                    expires_at,
-                    principal,
-                    request_id,
-                ),
-            )
-
-def _load_result(principal: str, request_id: str) -> dict | None:
-    with _connection() as connection:
-        row = connection.execute(
-            """
-            SELECT status, result_json, error_json, expires_at
-            FROM tasks
-            WHERE principal = ? AND request_id = ?
-            """,
-            (principal, request_id),
-        ).fetchone()
-
-    if row is None:
-        return None
-
-    expires_at = row["expires_at"]
-
-    if expires_at is not None:
-        expires = datetime.fromisoformat(
-            expires_at.replace("Z", "+00:00")
-        )
-        if _utc_now() >= expires:
-            return {"expired": True}
-
-    if row["status"] == "pending":
-        return {
-            "request_id": request_id,
-            "status": "pending",
-        }
-
-    if row["status"] == "done":
-        return json.loads(row["result_json"])
-
-    if row["status"] == "failed":
-        return {
-            "request_id": request_id,
-            "status": "failed",
-            "error": json.loads(row["error_json"]),
-            "expires_at": expires_at,
-        }
-
-    return None
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
-    _init_database()
-    yield
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    store = TaskStore(DATABASE_PATH)
+    person_recognizer.load()
+    service = TaskService(store)
+    service.initialize()
+    application.state.tasks = service
+    try:
+        yield
+    finally:
+        await service.close()
 
 
-app = FastAPI(
-    title="DLP Interoperability API",
-    version="1.0.0",
-    description="K2 DLP interoperability API",
-    lifespan=lifespan,
-)
+class K2Application(FastAPI):
+    def openapi(self) -> JsonObject:
+        return api_openapi()
+
+
+app = K2Application(title="DLP Interoperability API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(RequestGuard)
+
+
+@app.exception_handler(ApiError)
+async def api_error(_: Request, exc: ApiError) -> Response:
+    return error_response(exc.status_code, exc.request_id)
 
 
 @app.exception_handler(RequestValidationError)
-async def safe_validation_error(_: Request, __: RequestValidationError):
-    from fastapi.responses import JSONResponse
-
-    return JSONResponse(
-        status_code=400,
-        content={
-            "error": {
-                "code": "INVALID_REQUEST",
-                "message": "Request body does not match the API contract",
-            }
-        },
-    )
+async def validation_error(_: Request, exc: RequestValidationError) -> Response:
+    body = exc.body
+    request_id = body.get("request_id") if isinstance(body, dict) else None
+    return error_response(400, request_id if isinstance(request_id, str) and request_id else None)
 
 
 @app.exception_handler(HTTPException)
-async def safe_http_error(_: Request, exc: HTTPException):
-    from fastapi.responses import JSONResponse
+async def http_error(_: Request, exc: HTTPException) -> Response:
+    return error_response(404 if exc.status_code == 405 else exc.status_code)
 
-    detail = exc.detail
-    if isinstance(detail, dict) and "code" in detail:
-        error = detail
-    else:
-        error = {"code": "REQUEST_ERROR", "message": "Request could not be processed"}
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"error": error},
-        headers=exc.headers,
+
+@app.exception_handler(sqlite3.Error)
+async def storage_error(request: Request, __: sqlite3.Error) -> Response:
+    return error_response(503, getattr(request.state, "request_id", None))
+
+
+def detectors_ready() -> bool:
+    findings = detect_all("Проверка email: readiness@example.org")
+    return not settings.DLP_DETECT_EMAIL or any(f.type == "email" for f in findings)
+
+
+def config_ready() -> bool:
+    return bool(
+        settings.DLP_SERVICE_TOKEN
+        and settings.DLP_PROCESSING_TIMEOUT_SECONDS > 0
+        and settings.DLP_PROCESSING_TIMEOUT_SECONDS <= 18
+        and settings.DLP_QUEUE_SIZE > 0
+        and settings.DLP_WORKERS > 0
+        and settings.DLP_MAX_REQUEST_BYTES > 0
+        and settings.DLP_RESULT_TTL_SECONDS > 0
     )
 
 
 @app.get("/health/ready", tags=["system"])
-def ready() -> dict:
-    if not settings.DLP_SERVICE_TOKEN:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "DLP_NOT_CONFIGURED", "message": "Service authentication is not configured"},
-        )
+def ready(request: Request) -> dict[str, str]:
     try:
-        _init_database()
+        service: TaskService = request.app.state.tasks
+        healthy = (
+            config_ready() and person_recognizer.ready() and detectors_ready() and service.ready()
+        )
     except Exception:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "DLP_NOT_READY", "message": "Service storage is unavailable"},
-        ) from None
+        healthy = False
+    if not healthy:
+        raise ApiError(503)
     return {"status": "ready"}
 
 
 @app.post(
-    "/interop/v1/check",
+    CHECK_PATH,
     response_model=Done | Pending | Failed,
+    response_model_exclude_none=True,
     responses={202: {"model": Pending}},
     tags=["interop"],
 )
-def check(
-    request: CheckRequest,
-    background_tasks: BackgroundTasks,
-    response: Response,
-    principal: str = Depends(_authenticate),
-) -> dict:
-    fragment_ids = [fragment.id for fragment in request.fragments]
-
-    if len(fragment_ids) != len(set(fragment_ids)):
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "INVALID_REQUEST",
-                "message": "Fragment identifiers must be unique",
-            },
-        )
-
-    task = _create_task(principal, request)
-    created = task.pop("_created", False)
-
-    if created:
-        background_tasks.add_task(
-            _process_task,
-            principal,
-            request.request_id,
-        )
-        response.status_code = status.HTTP_202_ACCEPTED
-    elif task["status"] == "pending":
-        response.status_code = status.HTTP_202_ACCEPTED
-    else:
-        response.status_code = status.HTTP_200_OK
-
-    return task
-
+async def check(request: Request, payload: CheckRequest, response: Response) -> JsonObject:
+    request.state.request_id = payload.request_id
+    ids = [fragment.id for fragment in payload.fragments]
+    if len(ids) != len(set(ids)):
+        raise ApiError(400, payload.request_id)
+    service: TaskService = request.app.state.tasks
+    result = service.submit("router", payload)
+    response.status_code = {"pending": 202, "done": 200, "failed": 500}[result["status"]]
+    return result
 
 
 @app.get(
-    "/interop/v1/check/{request_id}",
+    CHECK_PATH + "/{request_id}",
     response_model=Done | Pending | Failed,
+    response_model_exclude_none=True,
     tags=["interop"],
 )
+async def get_check(request_id: str, request: Request) -> JsonObject:
+    request.state.request_id = request_id
+    service: TaskService = request.app.state.tasks
+    return service.get("router", request_id)
 
-def get_check(request_id: str, principal: str = Depends(_authenticate)) -> dict:
-    result = _load_result(principal, request_id)
-    if result is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "REQUEST_NOT_FOUND", "message": "Request was not found"},
-        )
-    if result.get("expired"):
-        raise HTTPException(
-            status_code=410,
-            detail={"code": "RESULT_EXPIRED", "message": "The result has expired"},
-        )
-    return result
+
+def api_openapi() -> JsonObject:
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+    paths = schema["paths"]
+    for path in paths.values():
+        for operation in path.values():
+            operation.get("responses", {}).pop("422", None)
+    post = paths[CHECK_PATH]["post"]["responses"]
+    post["200"]["content"]["application/json"]["schema"] = {"$ref": "#/components/schemas/Done"}
+    for responses in (post, paths[CHECK_PATH + "/{request_id}"]["get"]["responses"]):
+        for status_code in (400, 401, 403, 404, 409, 410, 413, 500, 503):
+            responses[str(status_code)] = {
+                "description": "Safe API error",
+                "content": {
+                    "application/json": {"schema": {"$ref": "#/components/schemas/Failed"}}
+                },
+            }
+    app.openapi_schema = schema
+    return schema

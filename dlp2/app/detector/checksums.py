@@ -43,13 +43,13 @@ def inn_ok(number: str) -> bool:
     digits = [int(c) for c in number if c.isdigit()]
     if len(digits) == 10:
         coeffs = [2, 4, 10, 3, 5, 9, 4, 6, 8]
-        total = sum(c * d for c, d in zip(coeffs, digits[:9]))
+        total = sum(c * d for c, d in zip(coeffs, digits[:9], strict=True))
         return total % 11 % 10 == digits[9]
     if len(digits) == 12:
         coeffs1 = [7, 2, 4, 10, 3, 5, 9, 4, 6, 8]
         coeffs2 = [3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]
-        n11 = sum(c * d for c, d in zip(coeffs1, digits[:10])) % 11 % 10
-        n12 = sum(c * d for c, d in zip(coeffs2, digits[:11])) % 11 % 10
+        n11 = sum(c * d for c, d in zip(coeffs1, digits[:10], strict=True)) % 11 % 10
+        n12 = sum(c * d for c, d in zip(coeffs2, digits[:11], strict=True)) % 11 % 10
         return n11 == digits[10] and n12 == digits[11]
     return False
 

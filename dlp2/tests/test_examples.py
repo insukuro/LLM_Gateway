@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main
+from tests.helpers import wait_done
 
 EXAMPLES = json.loads(
     (Path(__file__).parent / "fixtures" / "k2_examples.json").read_text(encoding="utf-8")
@@ -31,7 +32,7 @@ def test_example(client, example):
     assert created.status_code == 202
     assert created.json()["status"] == "pending"
 
-    result = client.get(f"/interop/v1/check/{request['request_id']}", headers=HEADERS).json()
+    result = wait_done(client, request["request_id"], HEADERS)
     assert result["status"] == "done"
     assert result["request_id"] == request["request_id"]
     assert result["verdict"] == expected["verdict"]

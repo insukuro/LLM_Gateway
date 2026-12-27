@@ -1,4 +1,5 @@
-from app.detector.stub import decide_verdict
+from app.detector.person import person_recognizer
+from app.detector.stub import decide_fragments
 
 examples = [
     # allow
@@ -16,12 +17,11 @@ examples = [
     ],
 ]
 
+person_recognizer.load()
 for i, fragments in enumerate(examples, 1):
-    result = decide_verdict(fragments)
+    result = decide_fragments(fragments)
     print("=" * 60)
     print(f"Пример {i}")
-    print("Входные fragments:", fragments)
     print("Вердикт:", result["verdict"])
-    print("Результат fragments:", result["fragments"])
     print("incident:", result["incident"])
     print()

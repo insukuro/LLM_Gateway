@@ -17,11 +17,12 @@ from app.detector.format_detectors import (
     detect_vin,
 )
 from app.detector.models import Finding
+from app.detector.person import person_recognizer
 from app.detector.phone_detector import detect_phone
 
 
 def detect_all(text: str) -> list[Finding]:
-    findings: list[Finding] = []
+    findings: list[Finding] = person_recognizer.detect(text)
 
     if getattr(settings, "DLP_DETECT_EMAIL", True):
         findings.extend(detect_email(text))

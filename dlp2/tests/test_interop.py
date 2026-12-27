@@ -2,6 +2,7 @@
 from fastapi.testclient import TestClient
 
 import app.main as main
+from tests.helpers import wait_done
 
 
 @pytest.fixture
@@ -30,9 +31,7 @@ def test_k2_mask_and_get_are_idempotent(client):
     assert created.status_code == 202
     assert created.json() == {"request_id": "req-1", "status": "pending"}
 
-    first_get = client.get("/interop/v1/check/req-1", headers=_headers())
-    assert first_get.status_code == 200
-    body = first_get.json()
+    body = wait_done(client, "req-1", _headers())
     assert body["status"] == "done"
     assert body["verdict"] == "mask"
     assert [fragment["id"] for fragment in body["fragments"]] == ["first", "second"]
@@ -58,7 +57,7 @@ def test_k2_counterparty_is_not_block(client):
         headers=_headers(),
     )
     assert response.status_code == 202
-    result = client.get("/interop/v1/check/req-cp", headers=_headers()).json()
+    result = wait_done(client, "req-cp", _headers())
     assert result["status"] == "done"
     assert result["verdict"] != "block"
     assert result["fragments"]

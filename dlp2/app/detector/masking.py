@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from app.detector.models import Finding
 
@@ -130,7 +131,7 @@ def _make_placeholder(entity_type: str, index: int, used: set[str]) -> str:
 def mask_package(
     fragments: list[dict[str, str]],
     findings_by_fragment: dict[str, list[Finding]],
-) -> dict:
+) -> dict[str, Any]:
     cleaned: dict[str, list[Finding]] = {}
     for frag in fragments:
         fid = frag["id"]
@@ -189,7 +190,14 @@ def mask_package(
             text = text[: finding.start] + placeholder + text[finding.end :]
         masked_fragments.append({"id": fid, "text": text})
 
-    original_values = [item.finding.value for item in all_findings if item.finding.value]
+    original_values = [
+        finding.value
+        for frag in fragments
+        for finding in findings_by_fragment.get(frag["id"], [])
+        if finding.value and not _inside_placeholder(
+            finding.start, finding.end, _placeholder_spans(frag["text"])
+        )
+    ]
     for frag in masked_fragments:
         for value in original_values:
             if value and value in frag["text"]:

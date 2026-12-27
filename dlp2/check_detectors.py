@@ -1,4 +1,5 @@
-from app.detector.engine import detect_all, count_entities
+from app.detector.engine import count_entities, detect_all
+from app.detector.person import person_recognizer
 
 examples = [
     "Напиши на user@example.com",
@@ -9,11 +10,12 @@ examples = [
     "Смешанный: user@test.org и +7-900-123-45-67",
 ]
 
-for text in examples:
+person_recognizer.load()
+for index, text in enumerate(examples, 1):
     findings = detect_all(text)
     print("=" * 60)
-    print("Текст:", text)
+    print("Пример:", index)
     print("Находки:")
     for f in findings:
-        print(f"  {f.type:6} start={f.start:3} len={f.length:2} value={f.value!r}")
+        print(f"  {f.type:12} start={f.start:3} len={f.length:2}")
     print("entity_counts:", count_entities(findings))

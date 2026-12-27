@@ -1,9 +1,8 @@
 """Тесты детекторов email и phone."""
 
-from app.detector.engine import detect_all, count_entities
 from app.detector.email_detector import detect_email
+from app.detector.engine import count_entities, detect_all
 from app.detector.phone_detector import detect_phone
-
 
 # ---------- email ----------
 
