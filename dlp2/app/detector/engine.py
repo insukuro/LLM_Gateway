@@ -16,13 +16,26 @@ from app.detector.format_detectors import (
     detect_snils,
     detect_vin,
 )
+from app.detector.keyword_detectors import (
+    detect_birth_certificate,
+    detect_date,
+    detect_driving_license,
+    detect_employment_book,
+    detect_internal_passport,
+    detect_international_passport,
+    detect_login,
+    detect_military_id,
+    detect_mtpl,
+    detect_password,
+    detect_vehicle_pts,
+    detect_vehicle_sts,
+)
 from app.detector.models import Finding
-from app.detector.person import person_recognizer
 from app.detector.phone_detector import detect_phone
 
 
 def detect_all(text: str) -> list[Finding]:
-    findings: list[Finding] = person_recognizer.detect(text)
+    findings: list[Finding] = []
 
     if getattr(settings, "DLP_DETECT_EMAIL", True):
         findings.extend(detect_email(text))
@@ -48,6 +61,34 @@ def detect_all(text: str) -> list[Finding]:
         findings.extend(detect_vin(text))
     if getattr(settings, "DLP_DETECT_API_KEY", True):
         findings.extend(detect_api_key(text))
+
+    if getattr(settings, "DLP_DETECT_INTERNAL_PASSPORT", True):
+        findings.extend(detect_internal_passport(text))
+    if getattr(settings, "DLP_DETECT_INTERNATIONAL_PASSPORT", True):
+        findings.extend(detect_international_passport(text))
+    if getattr(settings, "DLP_DETECT_DRIVING_LICENSE", True):
+        findings.extend(detect_driving_license(text))
+    if getattr(settings, "DLP_DETECT_LOGIN", True):
+        findings.extend(detect_login(text))
+    if getattr(settings, "DLP_DETECT_PASSWORD", True):
+        findings.extend(detect_password(text))
+    if getattr(settings, "DLP_DETECT_DATE", True):
+        findings.extend(
+            detect_date(text, all_dates=getattr(settings, "DLP_DATE_ALL_DATES", False))
+        )
+
+    if getattr(settings, "DLP_DETECT_BIRTH_CERTIFICATE", False):
+        findings.extend(detect_birth_certificate(text))
+    if getattr(settings, "DLP_DETECT_MILITARY_ID", False):
+        findings.extend(detect_military_id(text))
+    if getattr(settings, "DLP_DETECT_VEHICLE_STS", False):
+        findings.extend(detect_vehicle_sts(text))
+    if getattr(settings, "DLP_DETECT_VEHICLE_PTS", False):
+        findings.extend(detect_vehicle_pts(text))
+    if getattr(settings, "DLP_DETECT_MTPL", False):
+        findings.extend(detect_mtpl(text))
+    if getattr(settings, "DLP_DETECT_EMPLOYMENT_BOOK", False):
+        findings.extend(detect_employment_book(text))
 
     findings.sort(key=lambda f: (f.start, -f.length))
     return findings

@@ -48,7 +48,25 @@ class Settings(BaseSettings):
     DLP_DETECT_MAC_ADDRESS: bool = True
     DLP_DETECT_VIN: bool = True
     DLP_DETECT_API_KEY: bool = True
+
     DLP_API_KEY_PREFIXES: list[str] = ["sk-", "pk_", "AKIA", "ghp_", "github_pat_", "xoxb-"]
+
+    # Очередь 1 — документы / учётные данные / даты
+    DLP_DETECT_INTERNAL_PASSPORT: bool = True
+    DLP_DETECT_INTERNATIONAL_PASSPORT: bool = True
+    DLP_DETECT_DRIVING_LICENSE: bool = True
+    DLP_DETECT_LOGIN: bool = True
+    DLP_DETECT_PASSWORD: bool = True
+    DLP_DETECT_DATE: bool = True
+    DLP_DATE_ALL_DATES: bool = False
+
+    # Очередь 2 — по умолчанию выключены
+    DLP_DETECT_BIRTH_CERTIFICATE: bool = False
+    DLP_DETECT_MILITARY_ID: bool = False
+    DLP_DETECT_VEHICLE_STS: bool = False
+    DLP_DETECT_VEHICLE_PTS: bool = False
+    DLP_DETECT_MTPL: bool = False
+    DLP_DETECT_EMPLOYMENT_BOOK: bool = False
 
 
 settings = Settings()
