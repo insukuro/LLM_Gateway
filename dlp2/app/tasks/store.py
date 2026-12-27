@@ -1,21 +1,22 @@
-"""SQLite task storage with atomic idempotency and terminal transitions."""
+"""Process-local task storage with atomic expiry, creation and completion."""
 
 from __future__ import annotations
 
-import hashlib
 import hmac
-import json
-import sqlite3
-from contextlib import closing
+import threading
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from app.api_models import CheckRequest
-from app.core.config import settings
 from app.errors import ERRORS, ApiError
+from app.tasks.fingerprint import fingerprint
 
 JsonObject = dict[str, Any]
+TaskKey = tuple[str, str]
+Clock = Callable[[], datetime]
 
 
 def utc_now() -> datetime:
@@ -23,159 +24,138 @@ def utc_now() -> datetime:
 
 
 def format_utc(value: datetime) -> str:
-    return value.isoformat(timespec="seconds").replace("+00:00", "Z")
+    return value.isoformat().replace("+00:00", "Z")
 
 
-def expiry() -> str:
-    return format_utc(utc_now() + timedelta(seconds=settings.DLP_RESULT_TTL_SECONDS))
+@dataclass(eq=False)
+class TaskRecord:
+    fingerprint: str
+    expires_at: datetime
+    result: JsonObject | None = None
+
+
+@dataclass(frozen=True)
+class Tombstone:
+    delete_at: datetime
 
 
 class TaskStore:
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(
+        self,
+        key: bytes | None,
+        result_ttl: int,
+        tombstone_ttl: int,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._key = key
+        self._result_ttl = timedelta(seconds=result_ttl)
+        self._tombstone_ttl = timedelta(seconds=tombstone_ttl)
+        self._clock = clock
+        self._entries: dict[TaskKey, TaskRecord | Tombstone] = {}
+        self._lock = threading.RLock()
 
-    def connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        return connection
-
-    def initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self.connect()) as connection, connection:
-            connection.execute(
-                """CREATE TABLE IF NOT EXISTS tasks (
-                    principal TEXT NOT NULL, request_id TEXT NOT NULL,
-                    payload_sha256 TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK (status IN ('pending','done','failed')),
-                    input_json TEXT, result_json TEXT, error_json TEXT,
-                    created_at TEXT NOT NULL, expires_at TEXT,
-                    PRIMARY KEY (principal, request_id)
-                )"""
-            )
-            # Earlier versions stored a non-contract error code for worker failures.
-            rows = connection.execute(
-                "SELECT principal, request_id, error_json FROM tasks WHERE status='failed'"
-            ).fetchall()
-            for row in rows:
-                try:
-                    error = json.loads(row["error_json"] or "{}")
-                except (ValueError, TypeError):
-                    error = {}
-                if isinstance(error, dict) and error.get("code") == "PROCESSING_FAILED":
-                    connection.execute(
-                        "UPDATE tasks SET error_json=? WHERE principal=? AND request_id=?",
-                        (
-                            json.dumps({"code": ERRORS[500][0], "message": ERRORS[500][1]}),
-                            row["principal"],
-                            row["request_id"],
-                        ),
-                    )
-        self.fail_pending()
-        self.purge_expired()
-
+    @property
     def ready(self) -> bool:
-        try:
-            with closing(self.connect()) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                connection.execute("SELECT status, result_json, error_json FROM tasks LIMIT 1")
-                connection.rollback()
-            return True
-        except sqlite3.Error:
-            return False
+        return bool(
+            self._key
+            and self._result_ttl.total_seconds() > 0
+            and self._tombstone_ttl.total_seconds() > 0
+        )
+
+    def _expire(self, key: TaskKey, now: datetime) -> None:
+        entry = self._entries.get(key)
+        if isinstance(entry, TaskRecord) and now >= entry.expires_at:
+            delete_at = entry.expires_at + self._tombstone_ttl
+            # Drop the result and fingerprint when the retention period ends.
+            if now >= delete_at:
+                del self._entries[key]
+            else:
+                self._entries[key] = Tombstone(delete_at)
+        elif isinstance(entry, Tombstone) and now >= entry.delete_at:
+            del self._entries[key]
+
+    def purge_expired(self) -> None:
+        with self._lock:
+            now = self._clock()
+            for key in list(self._entries):
+                self._expire(key, now)
+
+    def seconds_until_cleanup(self) -> float:
+        with self._lock:
+            now = self._clock()
+            deadlines = [
+                entry.expires_at if isinstance(entry, TaskRecord) else entry.delete_at
+                for entry in self._entries.values()
+            ]
+            return max(0, (min(deadlines) - now).total_seconds()) if deadlines else 30
 
     @staticmethod
-    def _result(row: sqlite3.Row, request_id: str) -> JsonObject:
-        expires_at = row["expires_at"]
-        if row["status"] in {"done", "failed"} and not (row["result_json"] or row["error_json"]):
-            raise ApiError(410, request_id)
-        if expires_at and utc_now() >= datetime.fromisoformat(expires_at.replace("Z", "+00:00")):
-            raise ApiError(410, request_id)
-        if row["status"] == "pending":
+    def _result(record: TaskRecord, request_id: str) -> JsonObject:
+        if record.result is None:
             return {"request_id": request_id, "status": "pending"}
-        if row["status"] == "done":
-            return dict(json.loads(row["result_json"]))
-        return {
-            "request_id": request_id,
-            "status": "failed",
-            "error": json.loads(row["error_json"]),
-            "expires_at": expires_at,
-        }
+        return deepcopy(record.result)
 
     def get(self, principal: str, request_id: str) -> JsonObject:
-        with closing(self.connect()) as connection:
-            row = connection.execute(
-                "SELECT * FROM tasks WHERE principal=? AND request_id=?",
-                (principal, request_id),
-            ).fetchone()
-        if row is None:
-            raise ApiError(404, request_id)
-        return self._result(row, request_id)
+        key = (principal, request_id)
+        with self._lock:
+            self._expire(key, self._clock())
+            entry = self._entries.get(key)
+            if entry is None:
+                raise ApiError(404, request_id)
+            if isinstance(entry, Tombstone):
+                raise ApiError(410, request_id)
+            return self._result(entry, request_id)
 
     def create_or_get(
         self, principal: str, request: CheckRequest, capacity_available: bool
-    ) -> tuple[JsonObject, bool]:
-        payload = json.dumps(request.model_dump(), ensure_ascii=False, separators=(",", ":"))
-        digest = hashlib.sha256(payload.encode()).hexdigest()
-        with closing(self.connect()) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute(
-                "SELECT * FROM tasks WHERE principal=? AND request_id=?",
-                (principal, request.request_id),
-            ).fetchone()
-            if row is not None:
-                result = self._result(row, request.request_id)
-                if not hmac.compare_digest(row["payload_sha256"], digest):
+    ) -> tuple[JsonObject, TaskRecord | None]:
+        if not self.ready or self._key is None:
+            raise ApiError(503, request.request_id)
+        key = (principal, request.request_id)
+        with self._lock:
+            now = self._clock()
+            self._expire(key, now)
+            entry = self._entries.get(key)
+            if isinstance(entry, Tombstone):
+                raise ApiError(410, request.request_id)
+            ids = [fragment.id for fragment in request.fragments]
+            if len(ids) != len(set(ids)):
+                raise ApiError(400, request.request_id)
+            digest = fingerprint(request, self._key)
+            if entry is not None:
+                if not hmac.compare_digest(entry.fingerprint, digest):
                     raise ApiError(409, request.request_id)
-                return result, False
+                return self._result(entry, request.request_id), None
             if not capacity_available:
                 raise ApiError(503, request.request_id)
-            # Pending work is held in memory. Recovery fails it without retaining raw input.
-            connection.execute(
-                """INSERT INTO tasks
-                (principal,request_id,payload_sha256,status,created_at)
-                VALUES (?,?,?,'pending',?)""",
-                (principal, request.request_id, digest, format_utc(utc_now())),
-            )
-        return {"request_id": request.request_id, "status": "pending"}, True
+            record = TaskRecord(digest, now + self._result_ttl)
+            self._entries[key] = record
+            return self._result(record, request.request_id), record
 
     def complete(
-        self, principal: str, request_id: str, result: JsonObject | None, message: str | None = None
+        self,
+        principal: str,
+        request_id: str,
+        record: TaskRecord,
+        result: JsonObject | None,
+        message: str | None = None,
     ) -> None:
-        expires_at = expiry()
-        if result is not None:
-            result = {**result, "expires_at": expires_at}
-        error = {"code": ERRORS[500][0], "message": message or ERRORS[500][1]}
-        with closing(self.connect()) as connection, connection:
-            connection.execute(
-                """UPDATE tasks SET status=?, input_json=NULL, result_json=?,
-                error_json=?, expires_at=? WHERE principal=? AND request_id=? AND status='pending'""",
-                (
-                    "done" if result is not None else "failed",
-                    json.dumps(result, ensure_ascii=False) if result is not None else None,
-                    None if result is not None else json.dumps(error),
-                    expires_at,
-                    principal,
-                    request_id,
-                ),
-            )
+        key = (principal, request_id)
+        with self._lock:
+            self._expire(key, self._clock())
+            if self._entries.get(key) is not record or record.result is not None:
+                return
+            expires_at = format_utc(record.expires_at)
+            if result is None:
+                record.result = {
+                    "request_id": request_id,
+                    "status": "failed",
+                    "error": {"code": ERRORS[500][0], "message": message or ERRORS[500][1]},
+                    "expires_at": expires_at,
+                }
+            else:
+                record.result = {**deepcopy(result), "expires_at": expires_at}
 
-    def fail_pending(self) -> None:
-        error = json.dumps(
-            {"code": ERRORS[500][0], "message": "Task interrupted by service restart"}
-        )
-        with closing(self.connect()) as connection, connection:
-            connection.execute(
-                """UPDATE tasks SET status='failed', input_json=NULL, result_json=NULL,
-                error_json=?, expires_at=? WHERE status='pending'""",
-                (error, expiry()),
-            )
-
-    def purge_expired(self) -> None:
-        """Remove expired results while retaining identifiers for 410 and idempotency."""
-        with closing(self.connect()) as connection, connection:
-            connection.execute(
-                """UPDATE tasks SET input_json=NULL, result_json=NULL, error_json=NULL
-                WHERE expires_at IS NOT NULL AND julianday(expires_at) <= julianday(?)
-                AND (input_json IS NOT NULL OR result_json IS NOT NULL OR error_json IS NOT NULL)""",
-                (format_utc(utc_now()),),
-            )
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()

@@ -15,22 +15,26 @@ ERRORS: dict[int, tuple[str, str]] = {
     500: ("INTERNAL_ERROR", "Task processing failed"),
     503: ("DLP_UNAVAILABLE", "DLP service is unavailable"),
 }
+CONFIGURATION_ERROR = "Service configuration is invalid"
 
 
 @dataclass
 class ApiError(Exception):
     status_code: int
     request_id: str | None = None
+    safe_message: str | None = None
 
 
-def error_response(status_code: int, request_id: str | None = None) -> JSONResponse:
+def error_response(
+    status_code: int, request_id: str | None = None, safe_message: str | None = None
+) -> JSONResponse:
     code, message = ERRORS.get(status_code, ERRORS[500])
     return JSONResponse(
         status_code=status_code,
         content={
             "request_id": request_id,
             "status": "failed",
-            "error": {"code": code, "message": message},
+            "error": {"code": code, "message": safe_message or message},
         },
         headers={"WWW-Authenticate": "Bearer"} if status_code == 401 else None,
     )

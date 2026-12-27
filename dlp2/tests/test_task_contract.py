@@ -2,7 +2,6 @@
 
 import json
 import logging
-import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,8 +19,8 @@ from app.api_models import CheckRequest
 from app.detector.models import Finding
 from app.detector.person import person_recognizer
 from app.errors import ApiError
-from app.tasks.store import TaskStore
-from tests.helpers import wait_done
+from app.tasks.store import TaskStore, Tombstone
+from tests.helpers import FakeClock, wait_done
 
 HEADERS = {"Authorization": "Bearer test-secret"}
 PATH = "/interop/v1/check"
@@ -32,8 +31,7 @@ SCHEMA = yaml.safe_load(
 
 
 @pytest.fixture
-def api(monkeypatch, tmp_path):
-    monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "tasks.sqlite3")
+def api(monkeypatch):
     monkeypatch.setattr(main.settings, "DLP_SERVICE_TOKEN", "test-secret")
     with TestClient(main.app) as client:
         yield client
@@ -105,10 +103,12 @@ def test_conflicts(api, change):
 
 
 def test_expired_before_conflict(api):
+    clock = FakeClock()
+    store = main.app.state.tasks.store
+    store._clock = clock
     api.post(PATH, json=payload(), headers=HEADERS)
     wait_done(api, "r1", HEADERS)
-    with sqlite3.connect(main.DATABASE_PATH) as connection:
-        connection.execute("UPDATE tasks SET expires_at='2000-01-01T00:00:00Z'")
+    clock.advance(main.settings.DLP_RESULT_TTL_SECONDS)
     changed = payload()
     changed["fragments"][0]["text"] = "changed"
     assert_error(api.post(PATH, json=changed, headers=HEADERS), 410, "EXPIRED", "r1")
@@ -207,8 +207,7 @@ def test_get_never_creates_or_processes(api, monkeypatch):
     monkeypatch.setattr(service_module, "process", lambda request: calls.append(request))
     for _ in range(3):
         assert_error(api.get(PATH + "/absent", headers=HEADERS), 404, "NOT_FOUND", "absent")
-    with sqlite3.connect(main.DATABASE_PATH) as connection:
-        assert connection.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    assert not main.app.state.tasks.store._entries
     assert calls == []
 
 
@@ -253,21 +252,16 @@ def test_missing_person_model_rejects_new_tasks(api, monkeypatch):
     assert_error(api.post(PATH, json=payload(), headers=HEADERS), 503, "DLP_UNAVAILABLE", "r1")
 
 
-def test_storage_unavailable_at_startup_recovers(monkeypatch, tmp_path):
-    monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "tasks.sqlite3")
+def test_storage_unavailable_at_startup_recovers(monkeypatch):
     monkeypatch.setattr(main.settings, "DLP_SERVICE_TOKEN", "test-secret")
-    original = TaskStore.initialize
-
-    def unavailable(self):
-        raise sqlite3.OperationalError("storage unavailable")
-
-    monkeypatch.setattr(TaskStore, "initialize", unavailable)
+    original = TaskStore.ready
+    monkeypatch.setattr(TaskStore, "ready", property(lambda self: False))
     with TestClient(main.app) as client:
         assert_error(client.get("/health/ready"), 503, "DLP_UNAVAILABLE", None)
         assert_error(
             client.post(PATH, json=payload(), headers=HEADERS), 503, "DLP_UNAVAILABLE", "r1"
         )
-        monkeypatch.setattr(TaskStore, "initialize", original)
+        monkeypatch.setattr(TaskStore, "ready", original)
         assert client.get("/health/ready").status_code == 200
         assert client.post(PATH, json=payload(), headers=HEADERS).status_code == 202
         assert wait_done(client, "r1", HEADERS)["status"] == "done"
@@ -295,49 +289,42 @@ def test_timeout_late_completion_and_replay(api, monkeypatch):
     assert api.get(PATH + "/r1", headers=HEADERS).json() == failed
 
 
-def test_recovery_and_terminal_compare_and_set(monkeypatch, tmp_path):
-    path = tmp_path / "tasks.sqlite3"
-    store = TaskStore(path)
-    store.initialize()
-    store.create_or_get("router", CheckRequest.model_validate(payload()), True)
-    monkeypatch.setattr(main, "DATABASE_PATH", path)
+def test_restart_forgets_tasks_and_late_completion_cannot_overwrite(monkeypatch):
     monkeypatch.setattr(main.settings, "DLP_SERVICE_TOKEN", "test-secret")
     with TestClient(main.app) as client:
-        failed = client.get(PATH + "/r1", headers=HEADERS).json()
-        assert failed["status"] == "failed"
-        assert "restart" in failed["error"]["message"]
-        store.complete("router", "r1", {"status": "done"})
-        assert client.get(PATH + "/r1", headers=HEADERS).json() == failed
-        assert client.post(PATH, json=payload(), headers=HEADERS).status_code == 500
+        assert client.post(PATH, json=payload(), headers=HEADERS).status_code == 202
+        wait_done(client, "r1", HEADERS)
+    with TestClient(main.app) as client:
+        assert_error(client.get(PATH + "/r1", headers=HEADERS), 404, "NOT_FOUND", "r1")
+        assert client.post(PATH, json=payload(), headers=HEADERS).status_code == 202
+        assert wait_done(client, "r1", HEADERS)["status"] == "done"
 
 
 def test_expired_data_is_purged_but_id_remains(api):
+    clock = FakeClock()
+    store = main.app.state.tasks.store
+    store._clock = clock
     api.post(PATH, json=payload(), headers=HEADERS)
     wait_done(api, "r1", HEADERS)
-    with sqlite3.connect(main.DATABASE_PATH) as connection:
-        connection.execute("UPDATE tasks SET expires_at='2000-01-01T00:00:00Z'")
-    main.app.state.tasks.store.purge_expired()
-    with sqlite3.connect(main.DATABASE_PATH) as connection:
-        row = connection.execute("SELECT result_json, error_json FROM tasks").fetchone()
-        assert row == (None, None)
+    clock.advance(main.settings.DLP_RESULT_TTL_SECONDS)
+    store.purge_expired()
+    assert isinstance(store._entries[("router", "r1")], Tombstone)
+    assert SECRET not in repr(store._entries)
     assert_error(api.get(PATH + "/r1", headers=HEADERS), 410, "EXPIRED", "r1")
     assert_error(api.post(PATH, json=payload(), headers=HEADERS), 410, "EXPIRED", "r1")
 
 
-def test_legacy_failed_code_is_migrated(tmp_path):
-    store = TaskStore(tmp_path / "legacy.sqlite3")
-    store.initialize()
-    store.create_or_get("router", CheckRequest.model_validate(payload()), True)
-    store.complete("router", "r1", None)
-    with sqlite3.connect(store.path) as connection:
-        connection.execute(
-            "UPDATE tasks SET error_json=?",
-            (json.dumps({"code": "PROCESSING_FAILED", "message": SECRET}),),
-        )
-    store.initialize()
-    result = store.get("router", "r1")
-    assert result["error"]["code"] == "INTERNAL_ERROR"
-    assert SECRET not in json.dumps(result)
+def test_late_completion_cannot_overwrite_reused_id():
+    clock = FakeClock()
+    store = TaskStore(b"k" * 32, 1800, 86400, clock)
+    request = CheckRequest.model_validate(payload())
+    _, old = store.create_or_get("router", request, True)
+    assert old is not None
+    clock.advance(1800 + 86400)
+    _, new = store.create_or_get("router", request, True)
+    assert new is not None
+    store.complete("router", "r1", old, {"status": "done"})
+    assert store.get("router", "r1")["status"] == "pending"
 
 
 @pytest.mark.parametrize("component", ["detectors", "config", "storage", "person"])
@@ -352,7 +339,7 @@ def test_readiness_checks_actual_components(api, monkeypatch, component):
 
         monkeypatch.setattr(main, "config_ready", broken_config)
     elif component == "storage":
-        monkeypatch.setattr(main.app.state.tasks.store, "ready", lambda: False)
+        monkeypatch.setattr(TaskStore, "ready", property(lambda self: False))
     else:
         monkeypatch.setattr(person_recognizer, "_pipeline", None)
     assert_error(api.get("/health/ready"), 503, "DLP_UNAVAILABLE", None)

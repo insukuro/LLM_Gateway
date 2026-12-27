@@ -20,3 +20,17 @@ def test_real_person_model_masks_name(monkeypatch):
     result = decide_fragments([{"id": "a", "text": "Иван Петров работает в Москве."}])
     assert result["incident"]["entity_counts"]["person"] >= 1
     assert "Иван Петров" not in result["fragments"][0]["text"]
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("ru_core_news_sm") is None,
+    reason="Install requirements-person.txt to run the real model test",
+)
+def test_real_model_does_not_cache_input_tokens():
+    recognizer = PersonRecognizer()
+    recognizer.load()
+    assert recognizer.loaded
+    marker = "ZqxvAuditZoneMarker792318"
+    assert marker not in recognizer._pipeline.vocab.strings
+    recognizer.detect(marker)
+    assert marker not in recognizer._pipeline.vocab.strings

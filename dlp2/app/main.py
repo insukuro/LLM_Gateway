@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import hmac
 import re
-import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,14 +13,14 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api_models import CheckRequest, Done, Failed, Pending
+from app.core.auth import ClientAuthenticator, hmac_key
 from app.core.config import settings
 from app.detector.engine import detect_all
 from app.detector.person import person_recognizer
-from app.errors import ApiError, error_response
+from app.errors import CONFIGURATION_ERROR, ApiError, error_response
 from app.tasks.service import TaskService
 from app.tasks.store import JsonObject, TaskStore
 
-DATABASE_PATH = Path(settings.DLP_DATABASE_PATH)
 CHECK_PATH = "/interop/v1/check"
 
 
@@ -43,19 +40,20 @@ class RequestGuard:
             re.fullmatch(r"/interop/v1/check/[^/]+", path) is not None and method == "GET"
         )
         if protected:
-            headers = dict(scope["headers"])
-            authorization = headers.get(b"authorization", b"")
-            scheme, _, token = authorization.partition(b" ")
-            configured = settings.DLP_SERVICE_TOKEN
-            if not scheme.lower() == b"bearer" or not token:
+            authorization = [value for name, value in scope["headers"] if name == b"authorization"]
+            if len(authorization) != 1:
                 await error_response(401)(scope, receive, send)
                 return
-            if not configured:
-                await error_response(503)(scope, receive, send)
+            authenticator: ClientAuthenticator = scope["app"].state.auth
+            try:
+                principal = authenticator.authenticate(authorization[0])
+            except ApiError as exc:
+                config_message = CONFIGURATION_ERROR if exc.status_code == 503 else None
+                await error_response(exc.status_code, safe_message=config_message)(
+                    scope, receive, send
+                )
                 return
-            if not hmac.compare_digest(token, configured.encode()):
-                await error_response(401)(scope, receive, send)
-                return
+            scope.setdefault("state", {})["principal"] = principal
             if method == "POST":
                 chunks: list[bytes] = []
                 size = 0
@@ -103,10 +101,12 @@ class RequestGuard:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    store = TaskStore(DATABASE_PATH)
+    application.state.auth = ClientAuthenticator.from_settings(settings)
+    store = TaskStore(
+        hmac_key(settings), settings.DLP_RESULT_TTL_SECONDS, settings.DLP_TOMBSTONE_TTL_SECONDS
+    )
     person_recognizer.load()
     service = TaskService(store)
-    service.initialize()
     application.state.tasks = service
     try:
         yield
@@ -125,7 +125,7 @@ app.add_middleware(RequestGuard)
 
 @app.exception_handler(ApiError)
 async def api_error(_: Request, exc: ApiError) -> Response:
-    return error_response(exc.status_code, exc.request_id)
+    return error_response(exc.status_code, exc.request_id, exc.safe_message)
 
 
 @app.exception_handler(RequestValidationError)
@@ -140,11 +140,6 @@ async def http_error(_: Request, exc: HTTPException) -> Response:
     return error_response(404 if exc.status_code == 405 else exc.status_code)
 
 
-@app.exception_handler(sqlite3.Error)
-async def storage_error(request: Request, __: sqlite3.Error) -> Response:
-    return error_response(503, getattr(request.state, "request_id", None))
-
-
 def detectors_ready() -> bool:
     findings = detect_all("Проверка email: readiness@example.org")
     return not settings.DLP_DETECT_EMAIL or any(f.type == "email" for f in findings)
@@ -152,13 +147,15 @@ def detectors_ready() -> bool:
 
 def config_ready() -> bool:
     return bool(
-        settings.DLP_SERVICE_TOKEN
+        ClientAuthenticator.from_settings(settings).ready
+        and hmac_key(settings)
         and settings.DLP_PROCESSING_TIMEOUT_SECONDS > 0
         and settings.DLP_PROCESSING_TIMEOUT_SECONDS <= 18
         and settings.DLP_QUEUE_SIZE > 0
         and settings.DLP_WORKERS > 0
         and settings.DLP_MAX_REQUEST_BYTES > 0
         and settings.DLP_RESULT_TTL_SECONDS > 0
+        and settings.DLP_TOMBSTONE_TTL_SECONDS > 0
     )
 
 
@@ -166,11 +163,13 @@ def config_ready() -> bool:
 def ready(request: Request) -> dict[str, str]:
     try:
         service: TaskService = request.app.state.tasks
-        healthy = (
-            config_ready() and person_recognizer.ready() and detectors_ready() and service.ready()
-        )
+        configured = config_ready()
+        healthy = configured and person_recognizer.ready() and detectors_ready() and service.ready()
     except Exception:
         healthy = False
+        configured = True
+    if not configured:
+        raise ApiError(503, safe_message=CONFIGURATION_ERROR)
     if not healthy:
         raise ApiError(503)
     return {"status": "ready"}
@@ -185,11 +184,8 @@ def ready(request: Request) -> dict[str, str]:
 )
 async def check(request: Request, payload: CheckRequest, response: Response) -> JsonObject:
     request.state.request_id = payload.request_id
-    ids = [fragment.id for fragment in payload.fragments]
-    if len(ids) != len(set(ids)):
-        raise ApiError(400, payload.request_id)
     service: TaskService = request.app.state.tasks
-    result = service.submit("router", payload)
+    result = service.submit(request.state.principal, payload)
     response.status_code = {"pending": 202, "done": 200, "failed": 500}[result["status"]]
     return result
 
@@ -203,7 +199,7 @@ async def check(request: Request, payload: CheckRequest, response: Response) -> 
 async def get_check(request_id: str, request: Request) -> JsonObject:
     request.state.request_id = request_id
     service: TaskService = request.app.state.tasks
-    return service.get("router", request_id)
+    return service.get(request.state.principal, request_id)
 
 
 def api_openapi() -> JsonObject:

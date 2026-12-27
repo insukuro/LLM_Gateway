@@ -1,9 +1,8 @@
-"""Bounded in-process execution with durable task state in SQLite."""
+"""Bounded in-process execution of tasks."""
 
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -12,8 +11,7 @@ from app.api_models import CheckRequest, Done
 from app.core.config import settings
 from app.detector.person import person_recognizer
 from app.detector.stub import decide_fragments
-from app.errors import ApiError
-from app.tasks.store import JsonObject, TaskStore
+from app.tasks.store import JsonObject, TaskRecord, TaskStore
 
 
 def process(request: CheckRequest) -> JsonObject:
@@ -28,62 +26,74 @@ def process(request: CheckRequest) -> JsonObject:
     return Done.model_validate(result).model_dump(exclude_none=True)
 
 
+class WorkItem:
+    """Release queued input on cancellation, even before the executor dequeues it."""
+
+    def __init__(self, request: CheckRequest) -> None:
+        self._request: CheckRequest | None = request
+        self._lock = threading.Lock()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._request = None
+
+    def run(self) -> JsonObject | None:
+        with self._lock:
+            request, self._request = self._request, None
+        if request is None:
+            return None
+        try:
+            return process(request)
+        except Exception:
+            # Do not let a traceback retaining request data escape into the future.
+            return None
+
+
 class TaskService:
+    """Submit on the application event loop. Store operations are independently locked."""
+
     def __init__(self, store: TaskStore) -> None:
         self.store = store
         self.executor = ThreadPoolExecutor(max_workers=settings.DLP_WORKERS)
         self.inflight = 0
         self.monitors: set[asyncio.Task[None]] = set()
         self.closed = False
-        self.initialized = False
-        self.init_lock = threading.Lock()
+        self.changed = asyncio.Event()
         self.maintenance = asyncio.create_task(self._maintain())
 
-    def initialize(self) -> bool:
-        with self.init_lock:
-            if self.initialized:
-                return True
-            try:
-                self.store.initialize()
-            except (sqlite3.Error, OSError):
-                return False
-            self.initialized = True
-            return True
-
     def ready(self) -> bool:
-        return not self.closed and self.initialize() and self.store.ready()
+        return not self.closed and self.store.ready
 
     def get(self, principal: str, request_id: str) -> JsonObject:
-        if not self.initialize():
-            raise ApiError(503, request_id)
         return self.store.get(principal, request_id)
 
     async def _maintain(self) -> None:
         while True:
-            await asyncio.sleep(30)
-            if not self.initialized:
-                continue
+            self.changed.clear()
+            self.store.purge_expired()
+            delay = min(30, self.store.seconds_until_cleanup())
             try:
-                self.store.purge_expired()
-            except sqlite3.Error:
-                continue
+                await asyncio.wait_for(self.changed.wait(), timeout=delay)
+            except TimeoutError:
+                pass
 
     def submit(self, principal: str, request: CheckRequest) -> JsonObject:
-        if not self.initialize():
-            raise ApiError(503, request.request_id)
         capacity = settings.DLP_WORKERS + settings.DLP_QUEUE_SIZE
-        result, created = self.store.create_or_get(
+        result, record = self.store.create_or_get(
             principal,
             request,
             not self.closed and person_recognizer.loaded and self.inflight < capacity,
         )
-        if not created:
+        if record is None:
             return result
+        self.changed.set()
         loop = asyncio.get_running_loop()
+        item = WorkItem(request)
         try:
-            future = self.executor.submit(process, request)
+            future = self.executor.submit(item.run)
         except RuntimeError:
-            self.store.complete(principal, request.request_id, None)
+            item.clear()
+            self.store.complete(principal, request.request_id, record, None)
             raise
         self.inflight += 1
 
@@ -93,7 +103,7 @@ class TaskService:
 
         future.add_done_callback(release)
         monitor = asyncio.create_task(
-            self._monitor(principal, request.request_id, asyncio.wrap_future(future))
+            self._monitor(principal, request.request_id, record, item, asyncio.wrap_future(future))
         )
         self.monitors.add(monitor)
         monitor.add_done_callback(self.monitors.discard)
@@ -103,7 +113,12 @@ class TaskService:
         self.inflight -= 1
 
     async def _monitor(
-        self, principal: str, request_id: str, future: asyncio.Future[JsonObject]
+        self,
+        principal: str,
+        request_id: str,
+        record: TaskRecord,
+        item: WorkItem,
+        future: asyncio.Future[JsonObject | None],
     ) -> None:
         result: JsonObject | None = None
         message: str | None = None
@@ -112,20 +127,16 @@ class TaskService:
                 asyncio.shield(future), timeout=settings.DLP_PROCESSING_TIMEOUT_SECONDS
             )
         except TimeoutError:
-            future.cancel()
             message = "Task processing timed out"
         except asyncio.CancelledError:
             raise
         except Exception:
             message = "Task processing failed"
-        # A late worker cannot overwrite a timeout or a recovered task.
-        while True:
-            try:
-                self.store.complete(principal, request_id, result, message)
-                return
-            except sqlite3.Error:
-                # Retry terminal persistence after a transient storage failure.
-                await asyncio.sleep(0.5)
+        finally:
+            item.clear()
+            if not future.done():
+                future.cancel()
+        self.store.complete(principal, request_id, record, result, message)
 
     async def close(self) -> None:
         self.closed = True
@@ -133,11 +144,5 @@ class TaskService:
         for monitor in self.monitors:
             monitor.cancel()
         await asyncio.gather(self.maintenance, *self.monitors, return_exceptions=True)
-        try:
-            if self.initialized:
-                self.store.fail_pending()
-        except sqlite3.Error:
-            # Recovery will fail pending tasks on the next successful startup.
-            pass
-        finally:
-            self.executor.shutdown(wait=False, cancel_futures=True)
+        self.store.clear()
+        self.executor.shutdown(wait=False, cancel_futures=True)

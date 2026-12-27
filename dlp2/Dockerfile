@@ -13,7 +13,6 @@ RUN pip install --no-cache-dir -r requirements-person.txt
 COPY app ./app
 
 RUN useradd --create-home --uid 10001 dlp \
-    && mkdir -p /app/data \
     && chown -R dlp:dlp /app
 USER dlp
 

@@ -11,6 +11,6 @@ __pycache__/
 .vscode/
 .DS_Store
 
-# Локальное хранилище задач: не коммитить (S03/S04)
+# Legacy local databases must not be committed.
 data/
 *.sqlite3

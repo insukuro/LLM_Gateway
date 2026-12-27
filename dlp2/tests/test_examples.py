@@ -16,8 +16,7 @@ HEADERS = {"Authorization": "Bearer test-only-secret"}
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path):
-    monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "checks.sqlite3")
+def client(monkeypatch):
     monkeypatch.setattr(main.settings, "DLP_SERVICE_TOKEN", "test-only-secret")
     with TestClient(main.app) as test_client:
         yield test_client
