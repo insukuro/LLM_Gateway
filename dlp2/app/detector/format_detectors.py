@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import re
-import string
 
 from app.detector.checksums import inn_ok, luhn_ok, ogrnip_ok, snils_ok
 from app.detector.models import Finding
@@ -329,11 +328,20 @@ def detect_api_key(text: str) -> list[Finding]:
 
     findings: list[Finding] = []
     for prefix in prefixes:
-        # граница слева: не буква/цифра/_
-        pattern = re.compile(
-            rf"(?<![A-Za-z0-9_]){re.escape(prefix)}[A-Za-z0-9_\-]{{8,}}"
-        )
+        # Inside caller-supplied braces, a prefix may touch the wrapper's
+        # identifier. Never treat that wrapper as a trusted placeholder.
+        pattern = re.compile(rf"{re.escape(prefix)}[A-Za-z0-9_\-]{{8,}}")
+        delimiters = iter(re.finditer(r"\{\{|\}\}", text))
+        delimiter = next(delimiters, None)
+        depth = 0
         for m in pattern.finditer(text):
+            while delimiter is not None and delimiter.start() < m.start():
+                depth = depth + 1 if delimiter.group() == "{{" else max(0, depth - 1)
+                delimiter = next(delimiters, None)
+            if m.start() and not depth:
+                previous = text[m.start() - 1]
+                if previous.isascii() and (previous.isalnum() or previous == "_"):
+                    continue
             raw = m.group(0)
             if not _looks_random(raw):
                 continue

@@ -264,3 +264,65 @@ def test_caller_placeholder_cannot_hide_a_detected_secret():
     result = decide_fragments([{"id": "a", "text": "{{DLP_" + key + "}}"}])
     assert key not in json.dumps(result)
     assert result["incident"]["entity_counts"]["api_key"] == 1
+
+
+@pytest.mark.parametrize(
+    "prefix", ["AKIA", "sk-", "pk_", "ghp_", "github_pat_", "xoxb-"],
+    ids=["aws", "sk", "pk", "github", "github-pat", "slack"],
+)
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        ("{{DLP_", "}}"),
+        ("{{dlp_", "}}"),
+        ("{{ DLP: ", " }}"),
+        ("{{DLP", "}}"),
+        ("{{DLP_OUTER_{{DLP_", "}}}}"),
+        ("{{DLP_API_KEY_001_", "_AB12}}"),
+    ],
+    ids=["upper", "lower", "spaces", "joined", "nested", "suffix"],
+)
+def test_secret_in_untrusted_placeholder(prefix, wrapper):
+    key = prefix + "A9" * 10
+    result = decide_fragments([{"id": "a", "text": wrapper[0] + key + wrapper[1]}])
+    assert key not in result["fragments"][0]["text"]
+    assert result["incident"]["entity_counts"]["api_key"] == 1
+
+
+def test_generated_placeholder_remains_unchanged():
+    first = decide_fragments([{"id": "a", "text": "AKIA" + "A" * 16}])
+    placeholder = first["fragments"][0]["text"]
+    second = decide_fragments([{"id": "a", "text": placeholder}])
+    assert second["fragments"][0]["text"] == placeholder
+    assert second["incident"]["detected"] is False
+
+
+def test_placeholder_secret_is_safe_in_api_and_logs(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "DLP_SERVICE_TOKEN", "test-only-secret")
+    key = "AKIA" + "A" * 16
+    headers = {"Authorization": "Bearer test-only-secret"}
+    with caplog.at_level(logging.DEBUG), TestClient(main.app) as client:
+        response = client.post(
+            "/interop/v1/check", headers=headers,
+            json={"request_id": "wrapped-key", "fragments": [
+                {"id": "a", "text": "{{DLP_OUTER_{{DLP_" + key + "}}}}"}
+            ]},
+        )
+        assert response.status_code == 202
+        result = wait_done(client, "wrapped-key", headers)
+    assert result["status"] == "done"
+    assert result["incident"]["entity_counts"]["api_key"] == 1
+    assert key not in json.dumps(result)
+    assert key not in caplog.text
+
+
+def test_wrapped_secret_in_identifier_is_rejected(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "DLP_SERVICE_TOKEN", "test-only-secret")
+    key = "AKIA" + "A" * 16
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/interop/v1/check", headers={"Authorization": "Bearer test-only-secret"},
+            json={"request_id": "{{DLP_" + key + "}}", "fragments": [{"id": "a", "text": ""}]},
+        )
+    assert response.status_code == 400
+    assert key not in response.text and key not in caplog.text

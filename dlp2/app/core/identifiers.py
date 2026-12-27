@@ -25,7 +25,9 @@ def safe_error_id(value: str | None) -> str | None:
 def identifiers_are_safe(ids: list[str], texts: list[str]) -> bool:
     if any(_OPAQUE.fullmatch(value) and not opaque_identifier(value) for value in ids):
         return False
-    if any(not opaque_identifier(value) and (person_rules(value) or detect_address(value))
+    if any(not opaque_identifier(value) and (
+        person_rules(value) or detect_address(value) or detect_api_key(value)
+    )
            for value in ids):
         return False
     unusual = [
