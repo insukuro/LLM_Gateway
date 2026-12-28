@@ -1,4 +1,7 @@
 """Положительные и отрицательные тесты форматных детекторов."""
+import re
+
+import pytest
 
 from app.detector.format_detectors import (
     detect_api_key,
@@ -18,7 +21,10 @@ from app.detector.format_detectors import (
 def test_snils_positive():
     text = "СНИЛС 112-233-445 95"
     findings = detect_snils(text)
-    assert isinstance(findings, list)
+
+    assert len(findings) == 1
+    assert findings[0].type == "snils"
+    assert findings[0].value == "112-233-445 95"
 
 
 def test_snils_negative_wrong_checksum():
@@ -42,8 +48,8 @@ def test_snils_negative_phone_like():
 
 
 # ----- INN -----
-def test_inn_12_positive_possible():
-    assert isinstance(detect_inn("500100732259"), list)
+def test_inn_12_requires_keyword():
+    assert detect_inn("000000000184") == []
 
 
 def test_inn_10_requires_keyword():
@@ -67,8 +73,11 @@ def test_inn_negative_short():
 
 
 def test_inn_positive_with_keyword():
-    findings = detect_inn("ИНН 500100732259")
-    assert isinstance(findings, list)
+    findings = detect_inn("ИНН 000000000184")
+
+    assert len(findings) == 1
+    assert findings[0].type == "inn"
+    assert findings[0].value == "000000000184"
 
 
 # ----- CARD -----
@@ -165,9 +174,12 @@ def test_vin_with_keyword():
 
 
 def test_bank_account_spaces():
-    text = "schet 40817 810 0999 1000 4312"
-    # если в коде ключевое слово только по-русски — заменим ниже
-    assert isinstance(detect_bank_account(text), list)
+    text = "счёт 40817 810 0999 1000 4312"
+    findings = detect_bank_account(text)
+
+    assert len(findings) == 1
+    assert findings[0].type == "bank_account"
+    assert findings[0].value == "40817 810 0999 1000 4312"
 
 
 def test_bank_rs_not_in_kurs():
@@ -192,3 +204,477 @@ def test_ip_version_without_keyword():
 
 def test_ip_with_keyword():
     assert len(detect_ip_address("IP server 8.8.8.8")) == 1
+
+# ----- Задача 1022: IP-адреса -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2001:db8::1", "2001:db8::1"),
+        ("fe80::1", "fe80::1"),
+        ("серверу 192.168.0.1", "192.168.0.1"),
+        ("http://192.168.0.1:8080/", "192.168.0.1"),
+        ("https://[2001:db8::1]:443/", "2001:db8::1"),
+        ("::1", "::1"),
+        ("IP 192.0.2.1.", "192.0.2.1"),
+        (
+            "2001:0db8:0000:0000:0000:0000:0000:0001",
+            "2001:0db8:0000:0000:0000:0000:0000:0001",
+        ),
+        ("::ffff:192.0.2.1", "::ffff:192.0.2.1"),
+    ],
+    ids=[
+        "ipv6-compressed",
+        "ipv6-link-local",
+        "ipv4-server-dative",
+        "ipv4-url-port",
+        "ipv6-url-port",
+        "ipv6-loopback",
+        "ipv4-sentence-end",
+        "ipv6-full",
+        "ipv6-mapped-ipv4",
+    ],
+)
+def test_ip_additional_formats(text, expected):
+    """Корректное обнаружение IPv4 и IPv6."""
+    findings = detect_ip_address(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "ip_address"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12:30:45",
+        "10:15:00",
+        "1:2:3",
+        "IP 1.2.3.4.5",
+        "IP 256.0.0.1",
+        "версия 1.2.3.4",
+        "IP 2001:db8:::1",
+        "00:11:22:33:44:55",
+    ],
+    ids=[
+        "time-first",
+        "time-second",
+        "short-time",
+        "five-ipv4-segments",
+        "invalid-ipv4-octet",
+        "software-version",
+        "invalid-ipv6",
+        "mac-address",
+    ],
+)
+def test_ip_additional_negative_examples(text):
+    """Исключение времени, версий ПО и некорректных адресов."""
+    assert detect_ip_address(text) == []
+
+# ----- Задача 1022: VIN -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("VIN ABC12345678901234", "ABC12345678901234"),
+        ("вин: ABC12345678901234", "ABC12345678901234"),
+        ("vin-код abc12345678901234", "abc12345678901234"),
+        ("ABC12345678901234 (ВИН)", "ABC12345678901234"),
+    ],
+    ids=[
+        "vin-english",
+        "vin-russian",
+        "vin-lowercase",
+        "vin-keyword-after",
+    ],
+)
+def test_vin_additional_formats(text, expected):
+    """Корректное обнаружение VIN при наличии ключевого слова."""
+    findings = detect_vin(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "vin"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == 17
+    assert text[finding.start:finding.end] == expected
+
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Коммит 3f2a9c1b7d4e5f60a",
+        "Артикул ABC12345678901234",
+        "Виноград ABC12345678901234",
+        "VIN ABC123456789012345",
+        "VIN ABC1234567890123",
+        "VIN 12345678901234567",
+        "VIN ABC1234567890123I",
+        "VIN " + " " * 45 + "ABC12345678901234",
+    ],
+    ids=[
+        "commit-hash",
+        "article-number",
+        "keyword-inside-word",
+        "too-long",
+        "too-short",
+        "digits-only",
+        "forbidden-letter",
+        "keyword-too-far",
+    ],
+)
+def test_vin_additional_negative_examples(text):
+    """Исключение коммитов, артикулов и некорректных VIN."""
+    assert detect_vin(text) == []
+
+
+
+# ----- Задача 1022: API-ключи -----
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-proj-test_user_Zx81kLmQ92",
+        "pk_Demo8vQ2sL94",
+        "ghp_Ab3xL9zQ7t2K",
+        "github_pat_Test_Xy82Pk91",
+        "xoxb-12345678-Zx81kLmQ",
+        "AKIA" + "A" * 16,
+    ],
+    ids=[
+        "openai-project",
+        "public-key-prefix",
+        "github-token",
+        "github-pat",
+        "slack-token",
+        "aws-id",
+    ],
+)
+def test_api_key_additional_formats(token):
+    """Обнаружение синтетических API-ключей с разными префиксами."""
+    text = f"token {token}."
+
+    findings = detect_api_key(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "api_key"
+    assert finding.value == token
+    assert finding.start == text.index(token)
+    assert finding.length == len(token)
+    assert text[finding.start:finding.end] == token
+
+
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sk-learn-pipeline-example",
+        "pk_users_table_index",
+        "sk-running-shoes-catalog",
+        "sk-abc",
+        "sk-aaaaaaaaaaaa",
+        "pk_123456789012",
+        "sk-a1a1a1a1a1a1",
+        "mask-proj-test_user_Zx81kLmQ92",
+    ],
+    ids=[
+        "machine-learning-pipeline",
+        "database-table-index",
+        "running-shoes-catalog",
+        "too-short",
+        "repeated-character",
+        "digits-only",
+        "low-entropy",
+        "prefix-inside-word",
+    ],
+)
+def test_api_key_additional_negative_examples(text):
+    """Исключение обычных слов и низкоэнтропийных строк."""
+    assert detect_api_key(text) == []
+
+
+
+# ----- Задача 1022: ключевые слова в падежах -----
+
+
+@pytest.mark.parametrize(
+    ("detect", "kind", "text", "expected"),
+    [
+        (
+            detect_card,
+            "card",
+            "картой 3530111333300000",
+            "3530111333300000",
+        ),
+        (
+            detect_bank_account,
+            "bank_account",
+            "номер счёта 40817810099910004312",
+            "40817810099910004312",
+        ),
+        (
+            detect_bank_account,
+            "bank_account",
+            "номер счета 40817810099910004312",
+            "40817810099910004312",
+        ),
+        (
+            detect_bank_account,
+            "bank_account",
+            "расчётный 40817810099910004312",
+            "40817810099910004312",
+        ),
+        (
+            detect_ogrnip,
+            "ogrnip",
+            "предпринимателя 304500116000157",
+            "304500116000157",
+        ),
+        (
+            detect_inn,
+            "inn",
+            "налогоплательщика 0000000018",
+            "0000000018",
+        ),
+        (
+            detect_inn,
+            "inn",
+            "организации 0000000018",
+            "0000000018",
+        ),
+        (
+            detect_mhi_number,
+            "mhi_number",
+            "медстрахования 3530111333300000",
+            "3530111333300000",
+        ),
+        (
+            detect_ip_address,
+            "ip_address",
+            "серверу 192.168.0.1",
+            "192.168.0.1",
+        ),
+    ],
+    ids=[
+        "card-instrumental",
+        "account-genitive-yo",
+        "account-genitive-e",
+        "settlement-account",
+        "entrepreneur-genitive",
+        "taxpayer-genitive",
+        "organization-genitive",
+        "medical-insurance-genitive",
+        "server-dative",
+    ],
+)
+def test_keyword_cases_positive(detect, kind, text, expected):
+    """Обнаружение значений при склонении ключевых слов."""
+    findings = detect(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == kind
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+
+@pytest.mark.parametrize(
+    ("detect", "text"),
+    [
+        (
+            detect_card,
+            "мировой 3530111333300000",
+        ),
+        (
+            detect_bank_account,
+            "курс 40817810099910004312",
+        ),
+        (
+            detect_ogrnip,
+            "тип 304500116000157",
+        ),
+        (
+            detect_inn,
+            "организационный 0000000018",
+        ),
+        (
+            detect_card,
+            "медстрахование 3530111333300000",
+        ),
+        (
+            detect_mhi_number,
+            "картой 3530111333300000",
+        ),
+    ],
+    ids=[
+        "mir-inside-word",
+        "rs-inside-word",
+        "ip-inside-word",
+        "organization-adjective",
+        "insurance-instead-of-card",
+        "card-instead-of-insurance",
+    ],
+)
+def test_keyword_cases_negative(detect, text):
+    """Исключение совпадений внутри слов и неверных типов."""
+    assert detect(text) == []
+
+
+# ----- Задача 1022: производительность банковских счетов -----
+
+
+def test_bank_account_long_input():
+    """Обработка строки размером 64 КиБ без ложных срабатываний."""
+    text = "1-" * 32768
+
+    assert len(text.encode("utf-8")) == 65536
+
+    findings = detect_bank_account(text)
+
+    assert findings == []
+
+
+
+def test_bank_account_bik_search_once(monkeypatch):
+    """Поиск девятизначного номера выполняется один раз на весь текст."""
+    text = "1-" * 32768
+    original_search = re.search
+    calls = 0
+
+    def counted_search(pattern, string, flags=0):
+        nonlocal calls
+
+        if pattern == r"(?<!\d)\d{9}(?!\d)" and string is text:
+            calls += 1
+
+        return original_search(pattern, string, flags)
+
+    monkeypatch.setattr(re, "search", counted_search)
+
+    findings = detect_bank_account(text)
+
+    assert findings == []
+    assert calls == 1
+
+
+# ----- Задача 1022: дополнительные отрицательные примеры ОМС -----
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ОМС 0000000000000000",
+        "полис 3530111333300001",
+        "ОМС 353011133330000",
+        "ОМС 35301113333000000",
+        "заказ 3530111333300000",
+    ],
+    ids=[
+        "mhi-all-zeros",
+        "mhi-invalid-checksum",
+        "mhi-too-short",
+        "mhi-too-long",
+        "mhi-order-without-keyword",
+    ],
+)
+def test_mhi_additional_negative_examples(text):
+    """Исключение некорректных номеров полисов ОМС."""
+    assert detect_mhi_number(text) == []
+
+
+
+# ----- Задача 1022: дополнительные отрицательные примеры счетов -----
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "счёт 00000000000000000000",
+        "р/с 1111111111111111111",
+        "счёт 111111111111111111111",
+    ],
+    ids=[
+        "bank-all-zeros",
+        "bank-19-digits",
+        "bank-21-digits",
+    ],
+)
+def test_bank_account_additional_negative_examples(text):
+    """Исключение некорректных банковских счетов."""
+    assert detect_bank_account(text) == []
+
+
+# ----- Задача 1022: MAC-адреса -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("MAC 02:00:00:00:00:01", "02:00:00:00:00:01"),
+        ("MAC 02-00-00-00-00-01", "02-00-00-00-00-01"),
+    ],
+    ids=[
+        "mac-colon",
+        "mac-hyphen",
+    ],
+)
+def test_mac_address_additional_formats(text, expected):
+    """Корректное обнаружение MAC-адресов."""
+    findings = detect_mac_address(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "mac_address"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "02:00:00:00:00:GG",
+        "02:00-00:00:00:01",
+        "02:00:00:00:00:1",
+        "X02:00:00:00:00:01",
+        "02:00:00:00:00:01Z",
+    ],
+    ids=[
+        "mac-invalid-characters",
+        "mac-mixed-separators",
+        "mac-incomplete-group",
+        "mac-prefix-inside-word",
+        "mac-suffix-inside-word",
+    ],
+)
+def test_mac_address_additional_negative_examples(text):
+    """Исключение некорректных MAC-адресов."""
+    assert detect_mac_address(text) == []

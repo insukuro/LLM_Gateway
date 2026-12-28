@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import ipaddress
+import math
 import re
+from collections import Counter
 
 from app.detector.checksums import inn_ok, luhn_ok, ogrnip_ok, snils_ok
 from app.detector.models import Finding
@@ -15,13 +18,119 @@ CARD_PREFIXES = (
     "2200", "2201", "2202", "2203", "2204",
 )
 
-CARD_KEYWORDS = ("карта", "card", "visa", "mastercard", "мир", "оплата")
-OMS_KEYWORDS = ("полис", "омс", "енп", "медстрах")
-INN_KEYWORDS = ("инн", "inn", "налогоплат", "организац")
-OGRNIP_KEYWORDS = ("огрнип", "ogrnip", "предпринимат")
+# Банковские карты и платёжные системы.
+CARD_KEYWORDS = (
+    "карта",
+    "карты",
+    "карте",
+    "карту",
+    "картой",
+    "картою",
+    "card",
+    "visa",
+    "mastercard",
+    "мир",
+    "оплата",
+    "оплаты",
+    "оплате",
+    "оплату",
+)
+
+
+# Полисы обязательного медицинского страхования.
+OMS_KEYWORDS = (
+    "полис",
+    "полиса",
+    "полису",
+    "полисом",
+    "полисе",
+    "омс",
+    "енп",
+    "медстрах",
+    "медстрахование",
+    "медстрахования",
+    "медстрахованию",
+)
+
+
+# Идентификационный номер налогоплательщика.
+INN_KEYWORDS = (
+    "инн",
+    "inn",
+    "налогоплательщик",
+    "налогоплательщика",
+    "налогоплательщику",
+    "налогоплательщиком",
+    "налогоплательщике",
+    "организация",
+    "организации",
+    "организацию",
+    "организацией",
+)
+
+
+# Регистрационный номер индивидуального предпринимателя.
+OGRNIP_KEYWORDS = (
+    "огрнип",
+    "ogrnip",
+    "предприниматель",
+    "предпринимателя",
+    "предпринимателю",
+    "предпринимателем",
+    "предпринимателе",
+)
+
+
 SNILS_KEYWORDS = ("снилс", "snils")
-BANK_KEYWORDS = ("счёт", "счет", "р/с", "расчетн", "расчётн", "account", "бик")
-IP_KEYWORDS = ("ip", "ipv4", "ipv6", "сервер", "хост", "host", "address", "адрес")
+
+
+# Банковские и расчётные счета.
+BANK_KEYWORDS = (
+    "счёт",
+    "счет",
+    "счёта",
+    "счета",
+    "счёту",
+    "счету",
+    "счётом",
+    "счетом",
+    "счёте",
+    "счете",
+    "р/с",
+    "расчетный",
+    "расчётный",
+    "расчетного",
+    "расчётного",
+    "расчетному",
+    "расчётному",
+    "расчетным",
+    "расчётным",
+    "расчетном",
+    "расчётном",
+    "account",
+    "бик",
+)
+IP_KEYWORDS = (
+    "ip",
+    "ipv4",
+    "ipv6",
+    "сервер",
+    "сервера",
+    "серверу",
+    "сервером",
+    "сервере",
+    "хост",
+    "хоста",
+    "хосту",
+    "хосте",
+    "host",
+    "address",
+    "адрес",
+    "адреса",
+    "адресу",
+    "адресом",
+    "адресе",
+)
 VIN_KEYWORDS = ("vin", "вин")
 
 # пробелы и тире, включая неразрывные и длинные
@@ -198,54 +307,105 @@ def detect_mhi_number(text: str) -> list[Finding]:
 
 
 def detect_bank_account(text: str) -> list[Finding]:
+    """Поиск банковских счетов с однократной проверкой наличия БИК."""
     findings: list[Finding] = []
-    # 20 цифр подряд или с разделителями
+
+    # Проверяем наличие девятизначного номера один раз на весь текст.
+    has_bik_number = bool(re.search(r"(?<!\d)\d{9}(?!\d)", text))
+
+    # 20 цифр подряд или с разделителями.
     pattern = re.compile(rf"(?<!\d)(?:\d{_SEP}*){{19}}\d(?!\d)")
+
     for m in pattern.finditer(text):
         raw = m.group(0)
         num = _digits(raw)
+
         if len(num) != 20 or _all_zeros(num):
             continue
-        has_kw = _whole_word_near(text, m.start(), m.end(), BANK_KEYWORDS)
-        has_bik = bool(re.search(r"(?<!\d)\d{9}(?!\d)", text)) and _whole_word_near(
-            text, m.start(), m.end(), ("бик", "bik")
+
+        has_kw = _whole_word_near(
+            text,
+            m.start(),
+            m.end(),
+            BANK_KEYWORDS,
         )
-        # «рс» только целым словом
-        has_rs = _whole_word_near(text, m.start(), m.end(), ("рс",))
+
+        # Для каждого кандидата проверяем только локальный контекст.
+        has_bik = has_bik_number and _whole_word_near(
+            text,
+            m.start(),
+            m.end(),
+            ("бик", "bik"),
+        )
+
+        # «рс» только целым словом.
+        has_rs = _whole_word_near(
+            text,
+            m.start(),
+            m.end(),
+            ("рс",),
+        )
+
         if not (has_kw or has_rs or has_bik):
             continue
+
         findings.append(
-            Finding(type="bank_account", start=m.start(), length=m.end() - m.start(), value=raw)
+            Finding(
+                type="bank_account",
+                start=m.start(),
+                length=len(raw),
+                value=raw,
+            )
         )
+
     return findings
 
 
+# Кандидаты IPv4 и IPv6, включая сокращённую запись IPv6.
+_IP_CANDIDATE = re.compile(
+    r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\w)"
+    r"|(?<![\w:])(?:[A-Fa-f0-9]{0,4}:){2,8}"
+    r"(?:(?:\d{1,3}\.){3}\d{1,3}|[A-Fa-f0-9]{0,4})(?![\w:]|\.\w)"
+)
+
+
 def detect_ip_address(text: str) -> list[Finding]:
+    """Поиск IPv4 и IPv6 с проверкой корректности через ipaddress."""
     findings: list[Finding] = []
-    ipv4 = re.compile(
-        r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d)"
-    )
-    # упрощённый IPv6
-    ipv6 = re.compile(
-        r"(?<![A-Fa-f0-9:])(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{1,4}(?![A-Fa-f0-9:])"
-    )
 
-    for m in ipv4.finditer(text):
+    for m in _IP_CANDIDATE.finditer(text):
         raw = m.group(0)
-        # версия 1.2.3.4 без контекста IP — не маскируем
-        if not _whole_word_near(text, m.start(), m.end(), IP_KEYWORDS):
+
+        # Исключаем некорректные адреса, время и другие последовательности.
+        try:
+            address = ipaddress.ip_address(raw)
+        except ValueError:
             continue
+
+        # Для IPv4 требуется ключевое слово или контекст URL.
+        if address.version == 4:
+            prefix = text[max(0, m.start() - 8):m.start()].lower()
+            is_url = prefix.endswith(("http://", "https://"))
+
+            has_keyword = _whole_word_near(
+                text,
+                m.start(),
+                m.end(),
+                IP_KEYWORDS,
+            )
+
+            if not (has_keyword or is_url):
+                continue
+
         findings.append(
-            Finding(type="ip_address", start=m.start(), length=m.end() - m.start(), value=raw)
+            Finding(
+                type="ip_address",
+                start=m.start(),
+                length=len(raw),
+                value=raw,
+            )
         )
 
-    for m in ipv6.finditer(text):
-        raw = m.group(0)
-        if raw.count(":") < 2:
-            continue
-        findings.append(
-            Finding(type="ip_address", start=m.start(), length=m.end() - m.start(), value=raw)
-        )
     return findings
 
 
@@ -267,49 +427,65 @@ def detect_mac_address(text: str) -> list[Finding]:
 
 
 def detect_vin(text: str) -> list[Finding]:
+    """Поиск VIN по формату и обязательному ключевому слову."""
     findings: list[Finding] = []
-    pattern = re.compile(r"(?<![A-Za-z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9])", re.I)
+
+    # 17 символов, латинские буквы и цифры, исключая I, O и Q.
+    pattern = re.compile(r"(?<!\w)(?ai:[A-HJ-NPR-Z0-9]{17})(?!\w)")
+
     for m in pattern.finditer(text):
         raw = m.group(0)
-        letters = sum(ch.isalpha() for ch in raw)
-        digits = sum(ch.isdigit() for ch in raw)
-        has_mix = letters > 0 and digits > 0
-        has_kw = _whole_word_near(text, m.start(), m.end(), VIN_KEYWORDS)
-        # чисто цифры (номер договора) — нет; нужны буквы+цифры или слово VIN
-        if not (has_mix or has_kw):
+
+        # Исключаем последовательности только из цифр или букв.
+        if raw.isdigit() or raw.isalpha():
             continue
-        if letters == 17 and not has_kw:
-            # только буквы без VIN — слабо, пропускаем
+
+        # Обязательно наличие ключевого слова VIN или ВИН.
+        if not _whole_word_near(
+            text,
+            m.start(),
+            m.end(),
+            VIN_KEYWORDS,
+        ):
             continue
+
         findings.append(
-            Finding(type="vin", start=m.start(), length=m.end() - m.start(), value=raw)
+            Finding(
+                type="vin",
+                start=m.start(),
+                length=len(raw),
+                value=raw,
+            )
         )
+
     return findings
 
 
-def _looks_random(token: str) -> bool:
-    """Отсекаем task-management-system: мало «случайности»."""
-    body = re.sub(r"^[^A-Za-z0-9]+", "", token)
-    # убрать известный префикс грубо
-    for p in ("sk-", "pk_", "AKIA", "ghp_", "github_pat_", "xoxb-"):
-        if body.startswith(p):
-            body = body[len(p) :]
-            break
-    if len(body) < 8:
+def _looks_random(body: str) -> bool:
+    """Оценка случайности API-ключа по энтропии и составу символов."""
+    chars = body.replace("-", "").replace("_", "")
+    size = len(chars)
+
+    # Исключаем слишком короткие и полностью цифровые значения.
+    if size < 8 or chars.isdigit():
         return False
-    # слова через дефис из словаря «обычных» кусков
-    parts = re.split(r"[\-_]", body.lower())
-    common = {
-        "task", "management", "system", "risk", "assessment", "report",
-        "user", "admin", "test", "demo", "example", "service", "client",
-    }
-    if len(parts) >= 2 and sum(1 for p in parts if p in common) >= 2:
-        return False
-    # доля букв/цифр — не одно сплошное «слово»
-    alnum = sum(c.isalnum() for c in body)
-    if alnum < 8:
-        return False
-    return True
+
+    # Энтропия Шеннона.
+    entropy = -sum(
+        (n / size) * math.log2(n / size)
+        for n in Counter(chars).values()
+    )
+
+    # Проверяем разнообразие символов.
+    has_digit = any(c.isdigit() for c in chars)
+    mixed_case = not chars.islower() and not chars.isupper()
+
+    # Отдельно допускаем длинные непрерывные буквенные токены.
+    long_alpha = size >= 20 and body.isalpha()
+
+    return entropy >= 2.8 and (
+        has_digit or mixed_case or long_alpha
+    )
 
 
 def detect_api_key(text: str) -> list[Finding]:
@@ -343,7 +519,19 @@ def detect_api_key(text: str) -> list[Finding]:
                 if previous.isascii() and (previous.isalnum() or previous == "_"):
                     continue
             raw = m.group(0)
-            if not _looks_random(raw):
+
+            # Проверяем значение без настроенного префикса.
+            body = raw[len(prefix):]
+
+            # Сохраняем распознавание стандартного формата AWS ID.
+            aws_id = (
+                prefix == "AKIA"
+                and re.fullmatch(r"[A-Z0-9]{16}", body) is not None
+            )
+
+            # Не ослабляем защиту от секретов внутри
+            # переданных пользователем псевдоплейсхолдеров.
+            if not depth and not aws_id and not _looks_random(body):
                 continue
             findings.append(
                 Finding(
