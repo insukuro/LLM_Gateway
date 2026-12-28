@@ -13,12 +13,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import deletions
-from app.access import audit, bump_revision, revision
-from app.accounts import acceptable, hasher, normalize
-from app.safe_log import log
-from app.schemas import Permission
-from app.settings import DatabaseSettings
+from app.application import deletions
+from app.application.accounts import acceptable, hasher, normalize
+from app.core.safe_log import log
+from app.core.settings import DatabaseSettings
+from app.domain.models import Permission
+from app.infrastructure.access import audit, bump_revision, revision
 
 
 def owner_role(db: Connection, actor: UUID, *, recovery: bool = False) -> UUID:

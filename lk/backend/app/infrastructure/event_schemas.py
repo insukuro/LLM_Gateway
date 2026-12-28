@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas import NonEmptyStr
+from app.domain.models import NonEmptyStr
 
 Count = Annotated[int, Field(ge=0, le=2**63 - 1)]
 

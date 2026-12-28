@@ -10,12 +10,7 @@ from time import time
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
-from pydantic import UUID4, Field
-from redis.asyncio import Redis
-from redis.exceptions import RedisError
-
-from app.schemas import (
+from app.domain.models import (
     AutoModel,
     Blocked,
     Done,
@@ -30,6 +25,10 @@ from app.schemas import (
     Strict,
     Usage,
 )
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from pydantic import UUID4, Field
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 
 class Message(Strict):

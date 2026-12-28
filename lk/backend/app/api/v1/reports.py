@@ -7,10 +7,11 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AwareDatetime
 from sqlalchemy import text
 
-from app.api.admin import admin
-from app.api.auth import Account, SessionRoute
-from app.api.common import Page, Pager, check
-from app.schemas import Alert, UsageGroup
+from app.api.v1.admin import admin
+from app.api.v1.auth import Account, SessionRoute
+from app.api.v1.common import Page, Pager
+from app.api.v1.schemas import Alert, UsageGroup
+from app.core.errors import check
 
 router = APIRouter(route_class=SessionRoute, prefix="/api/v1/admin", tags=["Отчёты"])
 

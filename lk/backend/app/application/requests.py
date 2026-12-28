@@ -1,64 +1,57 @@
-"""Приём сообщений и выдача результата. Запрос отправляет workers/delivery.py."""
+"""Приём сообщений. Доставку после фиксации транзакции выполняет отдельный процесс."""
 
 import hmac
 import json
+from dataclasses import dataclass
 from time import monotonic
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import TypeAdapter, ValidationError
+from redis import Redis
 from sqlalchemy import text
-from sqlalchemy.engine import Connection, RowMapping
+from sqlalchemy.engine import Connection, Engine, RowMapping
 
-from app.access import Access
-from app.api.auth import Account, SessionRoute
-from app.api.chats import check_chat_idle, require_owned_chat
-from app.api.common import authorize, check, identifier
-from app.messages import (
+from app.application.authorization import authorize, check_chat_idle, require_owned_chat
+from app.core.errors import AppError, check, identifier
+from app.core.safe_log import log
+from app.core.settings import Settings
+from app.domain.models import ModelCatalog, Pending, Result, SendMessage
+from app.domain.permissions import Permissions
+from app.infrastructure.messages import (
     append_message,
     charge_demo,
     load_context,
     previous_request,
     save_request,
 )
-from app.router_client import catalog
-from app.safe_log import log
-from app.schemas import (
-    ModelCatalog,
-    Pending,
-    Result,
-    SendMessage,
-)
-from app.settings import Settings
+from app.infrastructure.router_client import catalog
 
-router = APIRouter(route_class=SessionRoute, prefix="/api/v1", tags=["Запросы к модели"])
+
+@dataclass(frozen=True)
+class Submission:
+    result: Result
+    repeated: bool
+
+
 result_adapter = TypeAdapter(Result)
 
 
-def load_catalog(request: Request, user_id: UUID) -> ModelCatalog:
+def load_catalog(http: httpx.Client, user_id: UUID) -> ModelCatalog:
     started = monotonic()
     try:
-        available = catalog(request.app.state.http, user_id)
+        available = catalog(http, user_id)
         log("catalog", started=started, status=200)
         return available
     except (httpx.HTTPError, ValidationError):
         log("catalog", started=started, code="FAILED")
-        raise HTTPException(503) from None
+        raise AppError(503) from None
 
 
-def visible(models: ModelCatalog, access: Access) -> ModelCatalog:
+def visible(models: ModelCatalog, access: Permissions) -> ModelCatalog:
     return ModelCatalog(
         models=[m for m in models.models if access.can("model.use", "model", m.model_id)]
     )
-
-
-@router.get("/models")
-def models(user: Account, request: Request) -> ModelCatalog:
-    available = load_catalog(request, user["id"])
-
-    with request.app.state.engine.begin() as db:
-        return visible(available, authorize(db, user, request))
 
 
 def result(row: RowMapping) -> Result:
@@ -70,25 +63,13 @@ def result(row: RowMapping) -> Result:
     )
 
 
-@router.get("/requests/{request_id:path}")
-def get_result(user: Account, request: Request, request_id: str) -> Result:
-    with request.app.state.engine.begin() as db:
-        access = authorize(db, user, request)
-        query = text("""
-            SELECT request_id, chat_id, delivery_state, result FROM requests
-            WHERE request_id = :request_id AND user_id = :user_id
-        """)
-        rows = db.execute(query, {"request_id": request_id, "user_id": access.user_id})
-        row = rows.mappings().one_or_none()
-
-        if row is None:
-            raise HTTPException(404)
-        require_owned_chat(db, access, row["chat_id"])
-        return result(row)
-
-
 def ready_files(
-    db: Connection, access: Access, chat_id: UUID, ids: list[str], *, include_text: bool
+    db: Connection,
+    access: Permissions,
+    chat_id: UUID,
+    ids: list[str],
+    *,
+    include_text: bool,
 ) -> list[dict[str, str]]:
     if not ids:
         return []
@@ -110,7 +91,7 @@ def ready_files(
     attachments = []
     for file_id in file_ids:
         if file_id not in files:
-            raise HTTPException(404)
+            raise AppError(404)
         row = files[file_id]
         check(row.state == "ready", 409)
         if include_text:
@@ -118,7 +99,7 @@ def ready_files(
     return attachments
 
 
-def check_model_access(access: Access, body: SendMessage) -> None:
+def check_model_access(access: Permissions, body: SendMessage) -> None:
     preference = body.model_preference
     if preference.mode == "required":
         check(access.can("model.use", "model", preference.model_id))
@@ -126,7 +107,9 @@ def check_model_access(access: Access, body: SendMessage) -> None:
         check(access.can("model.auto"))
 
 
-def select_models(available: ModelCatalog, access: Access, body: SendMessage) -> list[str]:
+def select_models(
+    available: ModelCatalog, access: Permissions, body: SendMessage
+) -> list[str]:
     preference = body.model_preference
     check_model_access(access, body)
     allowed = sorted(
@@ -170,9 +153,9 @@ def make_snapshot(
 
 
 def check_submission(
-    db: Connection, user: RowMapping, request: Request, chat: UUID, request_id: str
-) -> tuple[Access, RowMapping | None]:
-    access = authorize(db, user, request)
+    db: Connection, user: RowMapping, cache: Redis, chat: UUID, request_id: str
+) -> tuple[Permissions, RowMapping | None]:
+    access = authorize(db, user, cache)
     require_owned_chat(db, access, chat, "chat.send", lock=True)
     previous = previous_request(db, request_id)
     if previous is None:
@@ -190,8 +173,7 @@ def repeated(
     chat: UUID,
     body: SendMessage,
     settings: Settings,
-    response: Response,
-) -> Result:
+) -> Submission:
     check(previous["user_id"] == user_id, 404)
     check(previous["chat_id"] == chat, 409)
     # Повтор сверяем ключом первого приёма, даже после ротации.
@@ -200,38 +182,41 @@ def repeated(
     if version != settings.payload_hmac_version:
         old_key = (settings.payload_hmac_previous_keys or {}).get(version)
         if old_key is None:
-            raise HTTPException(503)
+            raise AppError(503)
         key = old_key
     check(hmac.compare_digest(previous["client_payload_hmac"], fingerprint(body, key)), 409)
-    response.status_code = 200
-    return result(previous)
+    return Submission(result(previous), repeated=True)
 
 
-@router.post("/chats/{chat_id}/requests", status_code=202, response_model=Result)
 def submit(
-    user: Account, request: Request, chat_id: str, body: SendMessage, response: Response
-) -> Result:
-    chat = identifier(chat_id)
-    settings = request.app.state.settings
+    chat: UUID,
+    body: SendMessage,
+    user: RowMapping,
+    *,
+    engine: Engine,
+    cache: Redis,
+    http: httpx.Client,
+    settings: Settings,
+) -> Submission:
     request_id = body.request_id
     check("\0" not in body.text + request_id, 422)
 
     # Сетевой запрос не должен задерживать отзыв прав и блокировать чат.
     # Повтор уже принятой команды работает и во время сбоя каталога.
-    with request.app.state.engine.begin() as db:
-        access, previous = check_submission(db, user, request, chat, request_id)
+    with engine.begin() as db:
+        access, previous = check_submission(db, user, cache, chat, request_id)
         if previous is not None:
-            return repeated(previous, access.user_id, chat, body, settings, response)
+            return repeated(previous, access.user_id, chat, body, settings)
         ready_files(db, access, chat, body.attachment_ids, include_text=False)
         check_model_access(access, body)
 
-    available = load_catalog(request, user["id"])
+    available = load_catalog(http, user["id"])
 
-    with request.app.state.engine.begin() as db:
+    with engine.begin() as db:
         # Пока Router отвечал, другой процесс мог принять запрос или удалить файл.
-        access, previous = check_submission(db, user, request, chat, request_id)
+        access, previous = check_submission(db, user, cache, chat, request_id)
         if previous is not None:
-            return repeated(previous, access.user_id, chat, body, settings, response)
+            return repeated(previous, access.user_id, chat, body, settings)
 
         attachments = ready_files(db, access, chat, body.attachment_ids, include_text=True)
         allowed = select_models(available, access, body)
@@ -246,7 +231,7 @@ def submit(
         if settings.demo == "true":
             characters = len(body.text) + sum(len(file["text"]) for file in attachments)
             if not charge_demo(db, access.user_id, characters):
-                raise HTTPException(429, "DEMO_LIMIT_EXCEEDED")
+                raise AppError(429, "DEMO_LIMIT_EXCEEDED")
 
         save_request(
             db,
@@ -260,4 +245,5 @@ def submit(
             attachments=attachments,
         )
         append_message(db, chat, request_id, "user", body.text)
-        return Pending(request_id=request_id, chat_id=str(chat), status="pending")
+        pending = Pending(request_id=request_id, chat_id=str(chat), status="pending")
+    return Submission(pending, repeated=False)

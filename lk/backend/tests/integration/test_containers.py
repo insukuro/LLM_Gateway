@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from .helpers import ADMIN, AUTH, BASE, CHATS, RESULT, login
+from .helpers import ADMIN, BASE, CHATS, RESULT, create_chat, login, set_csrf
 
 pytestmark = pytest.mark.skipif(
     os.getenv("LK_CONTAINERS") != "1", reason="Нужны образы ЛК и Docker Compose"
@@ -60,21 +60,27 @@ def wait_for_result(client: httpx.Client, path: str, timeout: int = 10) -> dict[
 
 def wait_for_usage(client: httpx.Client, expected: int) -> dict[str, int]:
     for _ in range(60):
-        report: dict[str, int] = client.get(ADMIN + "/usage").json()["items"][0]["summary"]
-        if report["requests"] == expected:
-            return report
+        items = client.get(ADMIN + "/usage").json()["items"]
+        if items and items[0]["summary"]["requests"] == expected:
+            return dict(items[0]["summary"])
         time.sleep(0.2)
     pytest.fail(f"В отчёте ожидалось запросов: {expected}")
+
+
+def upload_file(client: httpx.Client, files: str, name: str, data: bytes, mime: str) -> str:
+    response = client.post(files, files={"file": (name, data, mime)})
+    assert response.status_code == 202
+    return files + "/" + response.json()["attachment_id"]
 
 
 def check_ocr_recovery(compose: Compose, client: httpx.Client, files: str) -> None:
     """Останавливаем реальный дочерний процесс только в тестовом проекте Docker."""
     generate = """
-from PIL import Image, ImageDraw, ImageFont
+from check import scan_image
 from io import BytesIO
 import base64
-page = Image.new("RGB", (850,220), "white")
-ImageDraw.Draw(page).text((65,55),"HELLO WORLD", font=ImageFont.truetype("DejaVuSans.ttf",80),fill="black")
+
+page = scan_image("HELLO WORLD")
 pdf = BytesIO()
 page.save(pdf, "PDF", save_all=True, append_images=[page]*7)
 print(base64.b64encode(pdf.getvalue()).decode())
@@ -101,9 +107,7 @@ raise SystemExit("Обработчик не начал распознавани�
 """
 
     def upload_and_pause() -> tuple[str, str]:
-        answer = client.post(files, files={"file": ("scan.pdf", pdf, "application/pdf")})
-        assert answer.status_code == 202
-        url = files + "/" + answer.json()["attachment_id"]
+        url = upload_file(client, files, "scan.pdf", pdf, "application/pdf")
         pid = compose("exec", "-T", "ocr", "python", "-c", pause_child)
         assert client.get(url).json()["status"] == "pending"
         return url, pid
@@ -115,14 +119,8 @@ raise SystemExit("Обработчик не начал распознавани�
 
     url, pid = upload_and_pause()
     assert client.delete(url).status_code == 204
-    compose(
-        "exec",
-        "-T",
-        "ocr",
-        "python",
-        "-c",
-        f"import os,signal; os.kill({int(pid)},signal.SIGCONT)",
-    )
+    resume = f"import os, signal; os.kill({int(pid)}, signal.SIGCONT)"
+    compose("exec", "-T", "ocr", "python", "-c", resume)
     for _ in range(120):
         if not compose("exec", "-T", "ocr", "ls", "-A", "/jobs"):
             break
@@ -140,42 +138,22 @@ def stack() -> Iterator[Stack]:
     # Небольшой лимит позволяет проверить отказ Uvicorn на нескольких соединениях.
     env = dict(os.environ, PUBLIC_ORIGIN=ORIGIN, UVICORN_LIMIT_CONCURRENCY="6")
 
+    override = "backend/tests/integration/compose.test.yaml"
+    command = ["docker", "compose", "-p", project, "-f", "compose.yaml", "-f", override]
+
     def compose(*args: str, stdin: str = "") -> str:
         return subprocess.check_output(
-            [
-                "docker",
-                "compose",
-                "-p",
-                project,
-                "-f",
-                "compose.yaml",
-                "-f",
-                "backend/tests/integration/compose.test.yaml",
-                *args,
-            ],
-            cwd="..",
-            env=env,
-            input=stdin,
-            text=True,
-            timeout=90,
+            [*command, *args], cwd="..", env=env, input=stdin, text=True, timeout=90
         ).strip()
 
     name = uuid4().hex
     old = secrets.token_urlsafe()
     try:
         compose("up", "-d", "--wait", "db", "cache")
-        compose("run", "--rm", "-T", "manage")
-        compose(
-            "run",
-            "--rm",
-            "-T",
-            "manage",
-            "python",
-            "-m",
-            "app.maintenance",
-            "bootstrap",
-            stdin=name + "\n" + old + "\n",
-        )
+        manage = ("run", "--rm", "-T", "manage")
+        compose(*manage)
+        bootstrap = ("python", "-m", "app.workers.maintenance", "bootstrap")
+        compose(*manage, *bootstrap, stdin=f"{name}\n{old}\n")
         compose("up", "-d", "--no-build")
         port = compose("port", "api", "8000").split(":")[-1]
         url = "https://127.0.0.1:" + port
@@ -196,10 +174,8 @@ def stack() -> Iterator[Stack]:
 
 
 def new_chat(client: httpx.Client) -> str:
-    client.headers["X-CSRF-Token"] = client.get(AUTH + "/csrf").json()["csrf_token"]
-    response = client.post(CHATS, json={"title": "Проверка"})
-    assert response.status_code == 201
-    return CHATS + "/" + response.json()["chat_id"]
+    set_csrf(client)
+    return CHATS + "/" + create_chat(client)
 
 
 def test_uvicorn_overload(stack: Stack) -> None:
@@ -209,7 +185,18 @@ def test_uvicorn_overload(stack: Stack) -> None:
         # Каждый клиент оставляет своё HTTPS-соединение открытым до выхода из блока.
         for _ in range(8):
             client = connections.enter_context(api_client(url))
-            statuses.append(client.get("/health/live").status_code)
+            response = client.get("/health/live")
+            statuses.append(response.status_code)
+            if response.status_code == 503:
+                assert response.headers["content-type"] == "application/json"
+                assert response.headers["cache-control"] == "no-store"
+                assert response.headers["connection"] == "close"
+                assert response.json() == {
+                    "error": {
+                        "code": "UNAVAILABLE",
+                        "message": "Сервис временно недоступен",
+                    }
+                }
 
     assert set(statuses) == {200, 503}
     with api_client(url) as client:
@@ -240,21 +227,68 @@ assert len(Path("/proc/net/route").read_text().splitlines()) == 1
         check_ocr_recovery(compose, client, files)
 
 
-def upload_text(compose: Compose, client: httpx.Client, chat: str) -> str:
-    files = chat + "/attachments"
-    upload = client.post(
-        files, files={"file": ("test.txt", "Текст файла".encode(), "text/plain")}
+def upload_docx(
+    compose: Compose, client: httpx.Client, chat: str, body: str, pages: int | None = None
+) -> str:
+    # Собираем документ тем же способом, что и в автономных проверках OCR.
+    generate = """
+import base64, json, sys
+from check import document
+
+print(base64.b64encode(document(**json.load(sys.stdin))).decode())
+"""
+    data = json.dumps({"body": body, "pages": pages})
+    encoded = compose("exec", "-T", "ocr", "python", "-c", generate, stdin=data)
+    mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    return upload_file(
+        client, chat + "/attachments", "test.docx", base64.b64decode(encoded), mime
     )
-    assert upload.status_code == 202
-    file_id: str = upload.json()["attachment_id"]
-    assert wait_for_result(client, files + "/" + file_id)["status"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("breaks", "pages", "expected"),
+    [(19, 20, "ready"), (20, None, "failed")],
+)
+def test_docx_page_limit(
+    stack: Stack, breaks: int, pages: int | None, expected: str
+) -> None:
+    compose, url, cookies = stack
+    first = "<w:p><w:r><w:t>Начало</w:t></w:r></w:p>"
+    page = "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Текст</w:t></w:r></w:p>"
+    with api_client(url, cookies) as client:
+        chat = new_chat(client)
+        path = upload_docx(compose, client, chat, first + page * breaks, pages)
+        assert wait_for_result(client, path, timeout=65)["status"] == expected
+
+
+def test_docx_text_limit(stack: Stack) -> None:
+    # Без метаданных и разрывов файл готов к чтению, но лимит запроса остаётся.
+    compose, url, cookies = stack
+    body = "<w:p><w:r><w:t>" + "я" * 32769 + "</w:t></w:r></w:p>"
+    with api_client(url, cookies) as client:
+        chat = new_chat(client)
+        path = upload_docx(compose, client, chat, body)
+        result = wait_for_result(client, path, timeout=65)
+        assert result["status"] == "ready"
+        payload = dict(
+            request_id=uuid4().hex, text="", attachment_ids=[result["attachment_id"]]
+        )
+        assert client.post(chat + "/requests", json=payload).status_code == 413
+
+
+def upload_text(compose: Compose, client: httpx.Client, chat: str) -> str:
+    path = upload_file(
+        client, chat + "/attachments", "test.txt", "Текст файла".encode(), "text/plain"
+    )
+    result = wait_for_result(client, path)
+    assert result["status"] == "ready"
     assert not compose("exec", "-T", "coordinator", "ls", "-A", "/uploads")
     assert not compose("exec", "-T", "ocr", "ls", "-A", "/jobs")
-    return file_id
+    return str(result["attachment_id"])
 
 
 def check_incidents(client: httpx.Client, chat: str) -> None:
-    client.headers["X-CSRF-Token"] = client.get(AUTH + "/csrf").json()["csrf_token"]
+    set_csrf(client)
     for model, expected in [("demo-block", "blocked"), ("demo-mask-error", "failed")]:
         request_id = uuid4().hex
         command = dict(

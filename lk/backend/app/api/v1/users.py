@@ -6,17 +6,13 @@ from fastapi import APIRouter, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.access import Access, bump_revision
-from app.accounts import acceptable, hasher, normalize
-from app.api.admin import admin, check_target_role, check_target_user
-from app.api.auth import Account, SessionRoute, public_user
-from app.api.common import Page, Pager, check, identifier
-from app.schemas import (
-    PasswordReset,
-    User,
-    UserCreate,
-    UserUpdate,
-)
+from app.api.v1.admin import admin, check_target_role, check_target_user
+from app.api.v1.auth import Account, SessionRoute, public_user
+from app.api.v1.common import Page, Pager, error_responses
+from app.api.v1.schemas import PasswordReset, User, UserCreate, UserUpdate
+from app.application.accounts import acceptable, hasher, normalize
+from app.core.errors import check, identifier
+from app.infrastructure.access import Access, bump_revision
 
 router = APIRouter(route_class=SessionRoute, prefix="/api/v1/admin", tags=["Пользователи"])
 
@@ -84,7 +80,7 @@ def users(request: Request, user: Account, paging: Pager) -> Page[User]:
         )
 
 
-@router.post("/users", status_code=201)
+@router.post("/users", status_code=201, responses=error_responses(400))
 def create_user(request: Request, user: Account, body: UserCreate) -> User:
     uid = uuid4()
     with admin(request, user, "users.manage", uid) as (db, access):
@@ -100,7 +96,7 @@ def create_user(request: Request, user: Account, body: UserCreate) -> User:
         return single_user(db, uid)
 
 
-@router.patch("/users/{user_id}")
+@router.patch("/users/{user_id}", responses=error_responses(400))
 def update_user(request: Request, user: Account, user_id: str, body: UserUpdate) -> User:
     uid = identifier(user_id)
     with admin(request, user, "users.manage", uid) as (db, access):
@@ -122,7 +118,7 @@ def update_user(request: Request, user: Account, user_id: str, body: UserUpdate)
         return single_user(db, uid)
 
 
-@router.post("/users/{user_id}/password", status_code=204)
+@router.post("/users/{user_id}/password", status_code=204, responses=error_responses(400))
 def reset_password(
     request: Request, user: Account, user_id: str, body: PasswordReset
 ) -> None:

@@ -6,15 +6,13 @@ from fastapi import APIRouter, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
-from app.access import Access, bump_revision
-from app.api.admin import admin, check_target_role, check_target_user
-from app.api.auth import Account, SessionRoute
-from app.api.common import check, identifier
-from app.schemas import (
-    OpaqueId,
-    Override,
-    OverrideList,
-)
+from app.api.v1.admin import admin, check_target_role, check_target_user
+from app.api.v1.auth import Account, SessionRoute
+from app.api.v1.common import error_responses
+from app.api.v1.schemas import Override, OverrideList
+from app.core.errors import check, identifier
+from app.domain.models import OpaqueId
+from app.infrastructure.access import Access, bump_revision
 
 router = APIRouter(
     route_class=SessionRoute, prefix="/api/v1/admin", tags=["Исключения прав"]
@@ -160,7 +158,7 @@ def chat_rules(request: Request, user: Account, chat_id: str) -> OverrideList:
     return overrides(request, user, "chat", chat_id)
 
 
-@router.put("/chats/{chat_id}/overrides")
+@router.put("/chats/{chat_id}/overrides", responses=error_responses(400))
 def set_chat_rules(
     request: Request, user: Account, chat_id: str, body: OverrideList
 ) -> OverrideList:
@@ -172,7 +170,7 @@ def model_rules(request: Request, user: Account, model_id: OpaqueId) -> Override
     return overrides(request, user, "model", model_id)
 
 
-@router.put("/models/{model_id}/overrides")
+@router.put("/models/{model_id}/overrides", responses=error_responses(400))
 def set_model_rules(
     request: Request, user: Account, model_id: OpaqueId, body: OverrideList
 ) -> OverrideList:

@@ -6,8 +6,8 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.engine import RowMapping
 
-from app.schemas import ErrorBody, Failed, ModelCatalog, Result
-from app.settings import RouterSettings
+from app.core.settings import RouterSettings
+from app.domain.models import ErrorBody, Failed, ModelCatalog, Result
 
 adapter = TypeAdapter(Result)
 

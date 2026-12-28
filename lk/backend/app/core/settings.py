@@ -56,7 +56,7 @@ class RouterSettings(DatabaseSettings):
 class Settings(FileSettings, RouterSettings):
     public_origin: str
     # Uvicorn учитывает и текущее соединение. При лимите 1 даже первый запрос получит 503.
-    uvicorn_limit_concurrency: int | None = Field(default=None, ge=2)
+    uvicorn_limit_concurrency: int = Field(default=48, ge=2)
     demo: Literal["true", "false"] = "false"
     local_docs: bool = False
     cursor_key: str = Field(min_length=32, repr=False)

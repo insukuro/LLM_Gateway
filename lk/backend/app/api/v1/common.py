@@ -1,16 +1,26 @@
 """Общие проверки HTTP API и разбиение списков на страницы."""
 
 import hmac
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
-from app.access import Access, revision
-from app.schemas import Strict
+from app.api.v1.schemas import ErrorEnvelope
+from app.application import authorization
+from app.core.errors import ERRORS
+from app.domain.models import Strict
+from app.infrastructure.access import Access
+
+
+def error_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
+    """Указываем реальную схему ошибки ЛК вместо стандартной ошибки FastAPI."""
+    return {
+        status: {"model": ErrorEnvelope, "description": ERRORS[status][1]}
+        for status in statuses
+    }
 
 
 class Page[T](BaseModel):
@@ -46,8 +56,9 @@ class Paging:
 
     def position(self, user_id: UUID) -> str:
         cursor = self.cursor or ""
-        value, _, signature = cursor.partition(".")
-        if not value or len(value) > 36 or not signature:
+        # Время в курсоре чатов может содержать точку перед микросекундами.
+        value, _, signature = cursor.rpartition(".")
+        if not value or len(value) > 80 or len(signature) != 64:
             raise HTTPException(422)
 
         expected = self.sign(user_id, value)
@@ -77,33 +88,7 @@ class Paging:
 Pager = Annotated[Paging, Depends()]
 
 
-def check(condition: object, status: int = 403) -> None:
-    if not condition:
-        raise HTTPException(status)
-
-
-def identifier(value: str, status: int = 404) -> UUID:
-    try:
-        return UUID(value)
-    except ValueError:
-        raise HTTPException(status) from None
-
-
 def authorize(
     db: Connection, user: RowMapping, request: Request, *, write: bool = False
 ) -> Access:
-    # Между проверкой сессии и началом транзакции учётную запись могли заблокировать.
-    rights_version = revision(db, write)
-    user_version = user["authz_version"]
-    active = db.scalar(
-        text("""
-            SELECT active AND authz_version = :version AND NOT must_change_password
-            FROM users
-            WHERE id = :user_id
-        """),
-        {"user_id": user["id"], "version": user_version},
-    )
-    check(active, 401)
-
-    cache_version = f"{rights_version}:{user_version}"
-    return Access(db, user["id"], request.app.state.cache, cache_version)
+    return authorization.authorize(db, user, request.app.state.cache, write=write)

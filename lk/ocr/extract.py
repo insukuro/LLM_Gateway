@@ -7,6 +7,7 @@ import posixpath
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote
+from xml.etree.ElementTree import Element
 from zipfile import ZipFile
 
 import pypdfium2 as pdfium
@@ -173,48 +174,61 @@ def relationships(archive: ZipFile, name: str) -> set[str]:
     return images
 
 
-def read_text_part(
-    xml: bytes, parts: list[str], page_breaks: int, images: set[str], *, main: bool
-) -> int:
-    """Считаем явные разрывы страниц во всех частях документа вместе."""
+def attributes(node: Element) -> dict[str, str]:
+    """Возвращаем имена атрибутов без пространства имён XML."""
+    return {key.split("}")[-1]: value for key, value in node.items()}
+
+
+def check_page_breaks(body: Element) -> None:
+    """Считаем явные разрывы в основном тексте без вёрстки документа."""
+    pages = 1
+    for br in body.iterfind(".//{*}br"):
+        if attributes(br).get("type") == "page":
+            pages += 1
+            require(pages <= MAX_PAGES)
+
+    # Первый абзац уже начинается на новой странице.
+    for index, paragraph in enumerate(body.iterfind(".//{*}p")):
+        before = paragraph.find("{*}pPr/{*}pageBreakBefore")
+        if index == 0 or before is None:
+            continue
+        # Пустой элемент включает разрыв. Явное отключение отменяет его.
+        if attributes(before).get("val") not in {"0", "false", "off"}:
+            pages += 1
+            require(pages <= MAX_PAGES)
+
+
+def read_text_part(xml: bytes, parts: list[str], images: set[str], *, main: bool) -> None:
     root = ElementTree.fromstring(xml)
     if main:
-        require(root.tag.endswith("}document") and root.find("{*}body") is not None)
+        body = root.find("{*}body")
+        require(root.tag.endswith("}document") and body is not None)
+        check_page_breaks(body)
+
     for node in root.iter():
         tag = node.tag.split("}")[-1]
         require(tag not in {"object", "altChunk", "oleObject", "chart", "relIds"})
-
-        if tag == "br" and any(
-            key.endswith("}type") and value == "page" for key, value in node.attrib.items()
-        ):
-            page_breaks += 1
-            require(page_breaks < MAX_PAGES)
 
         if tag == "t" and node.text:
             parts.append(node.text)
         elif tag in {"p", "br", "tab"}:
             parts.append("\n")
         elif tag in {"blip", "imagedata"}:
-            attrs = {key.split("}")[-1]: value for key, value in node.attrib.items()}
+            attrs = attributes(node)
             require("link" not in attrs)
             require(attrs.get("embed" if tag == "blip" else "id") in images)
-
-    return page_breaks
 
 
 def read_docx(path: Path) -> str:
     parts: list[str] = []
-    page_breaks = 0
-
     with ZipFile(path) as archive:
         validate_archive(archive)
         relationships(archive, "")
         for name in archive.namelist():
             if name.startswith(DOCX_TEXT_PARTS) and name.endswith(".xml"):
-                page_breaks = read_text_part(
+                read_text_part(
                     archive.read(name),
                     parts,
-                    page_breaks,
                     relationships(archive, name),
                     main=name == "word/document.xml",
                 )
@@ -223,10 +237,11 @@ def read_docx(path: Path) -> str:
                 text = read_image(image, Path(name).suffix.lower())
                 parts.extend(["\n", text, "\n"])
             elif name == "docProps/app.xml":
-                # Число страниц от редактора может отсутствовать или устареть.
-                for node in ElementTree.fromstring(archive.read(name)).iter():
-                    if node.tag.endswith("}Pages"):
-                        require(int(node.text) <= MAX_PAGES)
+                # Редактор мог сохранить устаревшее число страниц. Проверяем его
+                # отдельно, чтобы не прибавлять к нему уже учтённые разрывы.
+                properties = ElementTree.fromstring(archive.read(name))
+                for pages in properties.iterfind("{*}Pages"):
+                    require(0 <= int(pages.text or "") <= MAX_PAGES)
 
     return "".join(parts)
 

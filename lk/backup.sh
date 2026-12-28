@@ -67,7 +67,7 @@ restore_backup() {
     # createdb завершится ошибкой, если база уже существует.
     docker compose exec -T db createdb -U postgres "$database"
     decrypt "$archive" | docker compose exec -T db pg_restore -1 -U postgres -d "$database"
-    docker compose run --rm -T manage python -m app.maintenance replay-deletions "$database"
+    docker compose run --rm -T manage python -m app.workers.maintenance replay-deletions "$database"
 }
 
 case "${1:-create}" in

@@ -6,8 +6,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project && useradd --uid 10001 --no-create-home lk
 ENV PATH="/srv/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
 COPY app app
+COPY stubs stubs
 COPY migrations migrations
 COPY alembic.ini .
 RUN mkdir /uploads /jobs /deletions && chown lk:lk /uploads /jobs /deletions
 USER lk
-CMD ["uvicorn","app.main:create_app","--factory","--host","0.0.0.0","--no-access-log","--limit-concurrency","48"]
+CMD ["python", "-m", "app.main"]

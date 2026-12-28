@@ -10,12 +10,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.access import Access, revision
-from app.messages import append_message
-from app.router_client import client, exchange, failed, parse_result
-from app.safe_log import log, run_worker
-from app.schemas import Failed, Result
-from app.settings import RouterSettings
+from app.core.safe_log import log, run_worker
+from app.core.settings import RouterSettings
+from app.domain.models import Failed, Result
+from app.infrastructure.access import Access, revision
+from app.infrastructure.messages import append_message
+from app.infrastructure.router_client import client, exchange, failed, parse_result
 
 # Позже Router может рассматривать повтор как новую платную операцию.
 ROUTER_TTL_SECONDS = 24 * 60 * 60

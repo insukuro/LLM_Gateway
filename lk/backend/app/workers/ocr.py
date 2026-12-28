@@ -10,8 +10,8 @@ from redis import Redis
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, RowMapping
 
-from app.safe_log import log, run_worker
-from app.settings import FileSettings
+from app.core.safe_log import log, run_worker
+from app.core.settings import FileSettings
 
 JOBS = Path("/jobs")
 LEASE_SECONDS = 75

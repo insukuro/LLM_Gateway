@@ -7,16 +7,13 @@ from fastapi import APIRouter, Header, Request, Response
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
-from app.access import Access, bump_revision
-from app.api.admin import ROLES, admin, check_target_role
-from app.api.auth import Account, SessionRoute
-from app.api.common import Page, Pager, check, identifier
-from app.schemas import (
-    Permission,
-    PermissionCatalog,
-    Role,
-    RoleWrite,
-)
+from app.api.v1.admin import ROLES, admin, check_target_role
+from app.api.v1.auth import Account, SessionRoute
+from app.api.v1.common import Page, Pager, error_responses
+from app.api.v1.schemas import PermissionCatalog, Role, RoleWrite
+from app.core.errors import check, identifier
+from app.domain.models import Permission
+from app.infrastructure.access import Access, bump_revision
 
 router = APIRouter(route_class=SessionRoute, prefix="/api/v1/admin", tags=["Роли"])
 
@@ -42,7 +39,19 @@ def role_etag(db: Connection) -> str:
     return f'"{version}"'
 
 
-@router.get("/roles")
+@router.get(
+    "/roles",
+    responses={
+        200: {
+            "headers": {
+                "ETag": {
+                    "description": "Версия списка ролей для If-Match",
+                    "schema": {"type": "string"},
+                }
+            }
+        }
+    },
+)
 def roles(request: Request, user: Account, response: Response, paging: Pager) -> Page[Role]:
     with admin(request, user, "roles.read") as (db, access):
         response.headers["ETag"] = role_etag(db)
@@ -108,7 +117,7 @@ def save_permissions(db: Connection, value: Role) -> None:
     bump_revision(db, roles_changed=True)
 
 
-@router.post("/roles", status_code=201)
+@router.post("/roles", status_code=201, responses=error_responses(400))
 def create_role(request: Request, user: Account, body: RoleWrite) -> Role:
     role_uuid = uuid4()
     with admin(request, user, "roles.manage", role_uuid) as (db, access):
@@ -124,7 +133,7 @@ def create_role(request: Request, user: Account, body: RoleWrite) -> Role:
         return updated
 
 
-@router.put("/roles/{role_id}")
+@router.put("/roles/{role_id}", responses=error_responses(400, 412))
 def edit_role(
     request: Request,
     user: Account,
@@ -158,7 +167,7 @@ def edit_role(
         return updated
 
 
-@router.delete("/roles/{role_id}", status_code=204)
+@router.delete("/roles/{role_id}", status_code=204, responses=error_responses(409))
 def delete_role(request: Request, user: Account, role_id: str) -> None:
     role_uuid = identifier(role_id)
     with admin(request, user, "roles.manage", role_uuid) as (db, access):

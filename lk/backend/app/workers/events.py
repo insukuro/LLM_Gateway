@@ -11,9 +11,9 @@ from redis import Redis
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
-from app.event_schemas import Event, Finished, parse_event
-from app.safe_log import log, run_worker
-from app.settings import EventSettings
+from app.core.safe_log import log, run_worker
+from app.core.settings import EventSettings
+from app.infrastructure.event_schemas import Event, Finished, parse_event
 
 STREAM = "gateway:events:v2"
 GROUP = "lk-events"
@@ -144,15 +144,11 @@ def store(db: Connection, stream_id: str, raw: bytes) -> bool:
     return True
 
 
-def consume(engine: Engine, cache: Redis, stream_id: str, raw: bytes) -> bool:
-    started = monotonic()
-    with engine.begin() as db:
-        if not store(db, stream_id, raw):
-            log("events", started=started, code="RETRY")
-            return False
-    # При падении после COMMIT повтор узнаётся по event_id.
+def acknowledge(engine: Engine, cache: Redis, stream_id: str) -> None:
+    # Повторный XACK безопасен. Если первый вызов уже прошёл, Redis вернёт 0.
     cache.xack(STREAM, GROUP, stream_id)
     with engine.begin() as db:
+        # После сбоя отмечаем время успешной сверки. Первое подтверждение не меняем.
         db.execute(
             text("""
                 INSERT INTO event_ack (stream_id, consumer_group) VALUES (:id, :group)
@@ -160,6 +156,44 @@ def consume(engine: Engine, cache: Redis, stream_id: str, raw: bytes) -> bool:
             """),
             dict(id=stream_id, group=GROUP),
         )
+        db.execute(
+            text("DELETE FROM pending_event_ack WHERE stream_id = :id"),
+            {"id": stream_id},
+        )
+
+
+def recover_acks(engine: Engine, cache: Redis) -> None:
+    # После XACK событие уже не вернётся через XAUTOCLAIM. Источник сверки — БД.
+    while True:
+        with engine.connect() as db:
+            ids = db.scalars(
+                text("""
+                    SELECT stream_id FROM pending_event_ack
+                    WHERE consumer_group = :group LIMIT 100
+                """),
+                {"group": GROUP},
+            ).all()
+        if not ids:
+            return
+        for stream_id in ids:
+            acknowledge(engine, cache, stream_id)
+
+
+def consume(engine: Engine, cache: Redis, stream_id: str, raw: bytes) -> bool:
+    started = monotonic()
+    with engine.begin() as db:
+        if not store(db, stream_id, raw):
+            log("events", started=started, code="RETRY")
+            return False
+        # Событие и намерение подтвердить его фиксируются одной транзакцией.
+        db.execute(
+            text("""
+                INSERT INTO pending_event_ack (stream_id, consumer_group)
+                VALUES (:id, :group) ON CONFLICT DO NOTHING
+            """),
+            {"id": stream_id, "group": GROUP},
+        )
+    acknowledge(engine, cache, stream_id)
     log("events", started=started)
     return True
 
@@ -173,6 +207,7 @@ def main() -> None:
         str(settings.events_redis_url), socket_timeout=5, socket_connect_timeout=3
     )
     consumer = socket.gethostname()
+    recover_acks(engine, cache)
     cursor = b"0-0"
     retry_at = 0.0
     delay = 1

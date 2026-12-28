@@ -1,7 +1,6 @@
 """Журнал приложения принимает только известные события и служебные значения."""
 
 import json
-import logging
 from collections.abc import Callable
 from time import monotonic
 from uuid import UUID
@@ -43,14 +42,6 @@ def log(
     if code in CODES and code is not None:
         record["code"] = code
     print(json.dumps(record), flush=True)
-
-
-def log_uvicorn_limit(record: logging.LogRecord) -> bool:
-    """Заменяем предупреждение Uvicorn одной записью в формате журнала ЛК."""
-    if record.levelno == logging.WARNING and record.msg == "Exceeded concurrency limit.":
-        log("http", status=503, code="CONCURRENCY_LIMIT")
-        return False
-    return True
 
 
 def run_worker(main: Callable[[], None]) -> None:

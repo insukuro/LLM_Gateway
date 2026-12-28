@@ -40,7 +40,7 @@ create_admin() {
     mkdir -p .local
     password=$(openssl rand -hex 20)
     printf 'admin\n%s\n' "$password" > .local/admin.txt
-    docker compose run --rm -T manage python -m app.maintenance bootstrap < .local/admin.txt
+    docker compose run --rm -T manage python -m app.workers.maintenance bootstrap < .local/admin.txt
     echo "Данные для первого входа сохранены в .local/admin.txt"
 }
 

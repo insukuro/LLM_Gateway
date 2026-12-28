@@ -4,7 +4,7 @@ import secrets
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.dependencies.utils import get_flat_params
 from fastapi.params import Query
 from fastapi.routing import APIRoute
@@ -12,9 +12,10 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from starlette.concurrency import run_in_threadpool
 
-from app import accounts
-from app.access import audit
-from app.schemas import ChangePassword, Login, User
+from app.api.v1.common import error_responses
+from app.api.v1.schemas import ChangePassword, Login, User
+from app.application import accounts
+from app.infrastructure.access import audit
 
 
 class SessionRoute(APIRoute):
@@ -64,10 +65,7 @@ def origin(request: Request) -> None:
         raise HTTPException(403)
 
 
-def current(
-    request: Request, x_csrf_token: Annotated[str | None, Header()] = None
-) -> RowMapping:
-    # Header оставляем в схеме OpenAPI. Сессию уже проверил SessionRoute.
+def current(request: Request) -> RowMapping:
     return request.state.user
 
 
@@ -107,7 +105,7 @@ def authenticate(request: Request) -> None:
 Account = Annotated[RowMapping, Depends(current)]
 
 
-@router.post("/auth/login")
+@router.post("/auth/login", responses=error_responses(400, 429))
 def login(body: Login, request: Request, response: Response) -> User:
     name = accounts.normalize(body.username)
     cache = request.app.state.cache
@@ -158,7 +156,7 @@ def logout(request: Request, response: Response, user: Account) -> None:
     clear(response)
 
 
-@router.post("/auth/password", status_code=204)
+@router.post("/auth/password", status_code=204, responses=error_responses(400))
 def password(
     body: ChangePassword, request: Request, response: Response, user: Account
 ) -> None:

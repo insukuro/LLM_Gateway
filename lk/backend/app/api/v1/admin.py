@@ -10,15 +10,13 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.exc import IntegrityError
 
-from app.access import Access, audit
-from app.api.auth import Account, SessionRoute
-from app.api.chats import message_page
-from app.api.common import Page, Pager, authorize, check, identifier
-from app.schemas import (
-    AuditEntry,
-    ChatMessage,
-    Permission,
-)
+from app.api.v1.auth import Account, SessionRoute
+from app.api.v1.chats import message_page
+from app.api.v1.common import Page, Pager, authorize
+from app.api.v1.schemas import AuditEntry, ChatMessage
+from app.core.errors import check, identifier
+from app.domain.models import Permission
+from app.infrastructure.access import Access, audit
 
 router = APIRouter(
     route_class=SessionRoute, prefix="/api/v1/admin", tags=["Администрирование"]

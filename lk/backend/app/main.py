@@ -1,11 +1,12 @@
 """Сборка FastAPI, подключение к сервисам и обработка ошибок."""
 
-import logging
+import argparse
 import secrets
 import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from time import monotonic
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -15,30 +16,19 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
+from uvicorn import Config, Server
+from uvicorn.server import ServerState
 
-from app import deletions
-from app.accounts import hasher
-from app.api import admin, auth, chats, files, overrides, reports, requests, roles, users
-from app.router_client import client
-from app.safe_log import log, log_uvicorn_limit
-from app.schemas import ErrorBody, ErrorEnvelope
-from app.settings import Settings
-
-ERRORS = {
-    400: ("BAD_JSON", "Неверный JSON"),
-    401: ("UNAUTHORIZED", "Требуется авторизация"),
-    403: ("FORBIDDEN", "Доступ запрещён"),
-    404: ("NOT_FOUND", "Объект не найден"),
-    405: ("METHOD_NOT_ALLOWED", "Метод недоступен"),
-    409: ("CONFLICT", "Запрос конфликтует с существующей операцией"),
-    410: ("RESULT_EXPIRED", "Результат больше недоступен"),
-    412: ("STALE_VERSION", "Порядок ролей изменился"),
-    413: ("TOO_LARGE", "Превышен размер запроса"),
-    415: ("INVALID_FILE", "Файл не поддерживается"),
-    422: ("INVALID_INPUT", "Проверьте поля запроса"),
-    429: ("RATE_LIMITED", "Слишком много попыток"),
-    503: ("UNAVAILABLE", "Сервис временно недоступен"),
-}
+from app.api.v1 import admin, auth, chats, files, overrides, reports, requests, roles, users
+from app.api.v1.common import error_responses
+from app.api.v1.schemas import ErrorEnvelope
+from app.application import deletions
+from app.application.accounts import hasher
+from app.core.errors import ERRORS, AppError
+from app.core.safe_log import log
+from app.core.settings import Settings
+from app.domain.models import ErrorBody
+from app.infrastructure.router_client import client
 
 
 def error(status: int, *, demo_limit: bool = False) -> JSONResponse:
@@ -78,23 +68,61 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.http = client(settings)
     app.state.dummy = hasher.hash(secrets.token_urlsafe())
-    # При перегрузке Uvicorn отвечает сам, до вызова HTTP middleware.
-    server_log = logging.getLogger("uvicorn.error")
-    server_log.addFilter(log_uvicorn_limit)
     try:
         await run_in_threadpool(deletions.flush, app.state.engine)
         yield
     finally:
-        server_log.removeFilter(log_uvicorn_limit)
         app.state.http.close()
         app.state.cache.close()
         app.state.audit_engine.dispose()
         app.state.engine.dispose()
 
 
+class GatewayAPI(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is not None:
+            return self.openapi_schema
+
+        # Заголовки проверяются до разбора тела или после проверки прав.
+        # Обычный обязательный Header изменил бы приоритет ответов 403, 412 и 422.
+        schema = super().openapi()
+        for path, methods in schema["paths"].items():
+            for method, operation in methods.items():
+                for param in operation.get("parameters", []):
+                    if param["in"] != "header":
+                        continue
+                    name = param["name"].lower()
+                    if name == "if-match":
+                        param["name"] = "If-Match"
+                        param["description"] = "ETag из ответа GET /api/v1/admin/roles"
+                        param["schema"] = {"type": "string"}
+                    elif name == "x-audit-reason":
+                        param["name"] = "X-Audit-Reason"
+                        param["schema"] = {
+                            "type": "string",
+                            "enum": sorted(admin.AUDIT_REASONS),
+                        }
+                    else:
+                        continue
+                    param["required"] = True
+
+                if method == "get" or path == "/api/v1/auth/login":
+                    continue
+                operation.setdefault("parameters", []).append(
+                    {
+                        "in": "header",
+                        "name": "X-CSRF-Token",
+                        "required": True,
+                        "schema": {"type": "string"},
+                        "description": "Токен текущей сессии из GET /api/v1/auth/csrf",
+                    }
+                )
+        return schema
+
+
 def create_app() -> FastAPI:
     settings = Settings()
-    app = FastAPI(
+    app = GatewayAPI(
         title="ЛК",
         version="0.3.0",
         lifespan=lifespan,
@@ -108,6 +136,17 @@ def create_app() -> FastAPI:
     async def protect(
         req: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        # Учитываем keep-alive и активные задачи Uvicorn до чтения тела запроса.
+        # Текущая задача уже добавлена в tasks, поэтому сравнение для неё строгое.
+        state: ServerState | None = getattr(app.state, "server_state", None)
+        limit = settings.uvicorn_limit_concurrency
+        if state and (len(state.connections) >= limit or len(state.tasks) > limit):
+            log("http", status=503, code="CONCURRENCY_LIMIT")
+            overload = error(503)
+            overload.headers["Connection"] = "close"
+            overload.headers["Cache-Control"] = "no-store"
+            return overload
+
         started = monotonic()
         try:
             response = await call_next(req)
@@ -129,17 +168,20 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.exception_handler(AppError)
+    async def application_error(req: Request, exc: AppError) -> Response:
+        return error(exc.status, demo_limit=exc.code == "DEMO_LIMIT_EXCEEDED")
+
     @app.exception_handler(HTTPException)
     async def http_error(req: Request, exc: HTTPException) -> Response:
-        demo_limit = exc.status_code == 429 and exc.detail == "DEMO_LIMIT_EXCEEDED"
-        return error(exc.status_code, demo_limit=demo_limit)
+        return error(exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(req: Request, exc: RequestValidationError) -> Response:
         invalid_json = any(item["type"] == "json_invalid" for item in exc.errors())
         return error(400 if invalid_json else 422)
 
-    @app.get("/health/live")
+    @app.get("/health/live", responses=error_responses(503))
     def health() -> dict[str, str]:
         with app.state.engine.connect() as db:
             db.execute(text("SELECT 1"))
@@ -147,6 +189,36 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     for module in (auth, admin, users, roles, overrides, reports, chats, files, requests):
-        app.include_router(module.router)
+        app.include_router(
+            module.router, responses=error_responses(401, 403, 404, 422, 503)
+        )
 
     return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--tls", action="store_true", help="Использовать сертификат из /tls"
+    )
+    args = parser.parse_args()
+    app = create_app()
+    # Встроенный limit_concurrency отвечает plain text раньше приложения.
+    # Передаём счётчики Uvicorn приложению ЛК для проверки до чтения тела.
+    config = Config(
+        app,
+        host="0.0.0.0",
+        port=8000,
+        access_log=False,
+        ssl_keyfile="/tls/key.pem" if args.tls else None,
+        ssl_certfile="/tls/cert.pem" if args.tls else None,
+    )
+    server = Server(config)
+    app.state.server_state = server.server_state
+    server.run()
+    if not server.started:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

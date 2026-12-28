@@ -1,51 +1,26 @@
 """Личные чаты и история сообщений."""
 
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app import deletions
-from app.access import Access, bump_revision
-from app.api.auth import Account, SessionRoute
-from app.api.common import Page, Pager, Paging, authorize, check, identifier
-from app.schemas import (
-    Chat,
-    ChatMessage,
-    ChatWrite,
-)
+from app.api.v1.auth import Account, SessionRoute
+from app.api.v1.common import Page, Pager, Paging, authorize, error_responses
+from app.api.v1.schemas import ChatMessage, ChatWrite
+from app.application import deletions
+from app.application.authorization import check_chat_idle, require_owned_chat
+from app.core.errors import check, identifier
+from app.domain.models import Chat
+from app.infrastructure.access import bump_revision
 
 router = APIRouter(route_class=SessionRoute, prefix="/api/v1", tags=["Чаты"])
 
 
-CHAT = """
-    SELECT id::text AS chat_id, title, created_at
-    FROM active_chats
-    WHERE owner_id = :uid
-"""
-
-
-def require_owned_chat(
-    db: Connection,
-    access: Access,
-    chat_uuid: UUID,
-    permission: str = "chat.read_own",
-    lock: bool = False,
-) -> Chat:
-    # Для записи блокируем чат целиком, чтения могут выполняться одновременно.
-    lock_mode = "FOR UPDATE" if lock else "FOR SHARE"
-    query = text(f"{CHAT} AND id = :chat_uuid {lock_mode}")
-    rows = db.execute(query, {"uid": access.user_id, "chat_uuid": chat_uuid})
-    row = rows.mappings().one_or_none()
-
-    check(row is not None, 404)
-    check(access.can(permission, "chat", str(chat_uuid)))
-    return Chat.model_validate(row)
-
-
-@router.post("/chats", status_code=201)
+@router.post("/chats", status_code=201, responses=error_responses(400))
 def create(body: ChatWrite, user: Account, request: Request) -> Chat:
     with request.app.state.engine.begin() as db:
         access = authorize(db, user, request)
@@ -63,6 +38,16 @@ def create(body: ChatWrite, user: Account, request: Request) -> Chat:
         return Chat(chat_id=str(chat_uuid), title=body.title, created_at=created)
 
 
+def chat_boundary(paging: Paging, user_id: UUID) -> tuple[datetime, UUID]:
+    # Храним обе части сортировки. Даже если чат удалят, граница страницы останется.
+    timestamp, _, chat_id = paging.position(user_id).partition("|")
+    try:
+        return datetime.fromisoformat(timestamp), UUID(chat_id)
+    except ValueError:
+        # Старые курсоры со смещением нельзя надёжно перевести в новую позицию.
+        raise HTTPException(422) from None
+
+
 @router.get("/chats")
 def chats(user: Account, request: Request, paging: Pager) -> Page[Chat]:
     with request.app.state.engine.begin() as db:
@@ -71,20 +56,35 @@ def chats(user: Account, request: Request, paging: Pager) -> Page[Chat]:
         readable = access.can("chat.read_own")
         exceptions = access.chat_read_exceptions(readable)
         visibility = "id <> ALL(:exceptions)" if readable else "id = ANY(:exceptions)"
+        params: dict[str, object] = {
+            "uid": access.user_id,
+            "exceptions": exceptions,
+            "limit": paging.limit + 1,
+        }
+        boundary = ""
+        if paging.cursor is not None:
+            params["time"], params["id"] = chat_boundary(paging, access.user_id)
+            # Время убывает, а при равном времени UUID возрастают.
+            boundary = "AND (updated_at < :time OR (updated_at = :time AND id > :id))"
+
         query = text(f"""
-            {CHAT} AND {visibility}
+            SELECT id, title, created_at, updated_at
+            FROM active_chats
+            WHERE owner_id = :uid AND {visibility} {boundary}
             ORDER BY updated_at DESC, id
-            LIMIT :limit OFFSET :offset
+            LIMIT :limit
         """)
-        rows = db.execute(
-            query,
-            dict(
-                uid=access.user_id, exceptions=exceptions, **paging.params(access.user_id)
-            ),
-        )
-        return paging.page(
-            access.user_id, [Chat.model_validate(row) for row in rows.mappings()]
-        )
+        rows = db.execute(query, params).all()
+        cursor = None
+        if len(rows) > paging.limit:
+            last = rows[paging.limit - 1]
+            cursor = paging.sign(access.user_id, f"{last.updated_at.isoformat()}|{last.id}")
+
+        items = [
+            Chat(chat_id=str(row.id), title=row.title, created_at=row.created_at)
+            for row in rows[: paging.limit]
+        ]
+        return Page(items=items, next_cursor=cursor)
 
 
 @router.get("/chats/{chat_id}")
@@ -94,7 +94,7 @@ def get_chat(user: Account, request: Request, chat_id: str) -> Chat:
         return require_owned_chat(db, access, identifier(chat_id))
 
 
-@router.patch("/chats/{chat_id}")
+@router.patch("/chats/{chat_id}", responses=error_responses(400))
 def rename(user: Account, request: Request, chat_id: str, body: ChatWrite) -> Chat:
     with request.app.state.engine.begin() as db:
         chat_uuid = identifier(chat_id)
@@ -112,15 +112,7 @@ def rename(user: Account, request: Request, chat_id: str, body: ChatWrite) -> Ch
         return chat
 
 
-def check_chat_idle(db: Connection, chat_uuid: UUID) -> None:
-    pending = db.scalar(
-        text("SELECT 1 FROM requests WHERE chat_id = :id AND delivery_state = 'pending'"),
-        {"id": chat_uuid},
-    )
-    check(not pending, 409)
-
-
-@router.delete("/chats/{chat_id}", status_code=204)
+@router.delete("/chats/{chat_id}", status_code=204, responses=error_responses(409))
 def delete_chat(user: Account, request: Request, chat_id: str) -> None:
     with request.app.state.engine.begin() as db:
         chat_uuid = identifier(chat_id)

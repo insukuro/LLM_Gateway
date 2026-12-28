@@ -21,9 +21,9 @@ if [ "$mode" = full ] || [ ! -x .venv/bin/pytest ]; then
     uv sync --frozen
 fi
 
-.venv/bin/ruff check app tests migrations ../ocr
-.venv/bin/ruff format --check app tests migrations ../ocr
-.venv/bin/mypy --config-file ../../pyproject.toml app tests migrations
+.venv/bin/ruff check app stubs tests migrations ../ocr
+.venv/bin/ruff format --check app stubs tests migrations ../ocr
+.venv/bin/mypy --config-file ../../pyproject.toml app stubs tests migrations
 
 export LK_INTEGRATION=1
 if [ "$mode" = full ]; then

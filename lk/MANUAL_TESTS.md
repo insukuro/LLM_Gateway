@@ -170,8 +170,8 @@ FROM requests WHERE request_id = 'qa-27-t12';
 В X07 право меняется для всей роли owner. Вместо UUID_O подставьте user_id владельца. Первую команду выполните до проверки, вторую обязательно после неё.
 
 ```sh
-docker compose run --rm manage python -m app.maintenance grant-history UUID_O
-docker compose run --rm manage python -m app.maintenance revoke-history UUID_O
+docker compose run --rm manage python -m app.workers.maintenance grant-history UUID_O
+docker compose run --rm manage python -m app.workers.maintenance revoke-history UUID_O
 ```
 
 Для X08 включите режим командой `DEMO=true docker compose up -d --no-deps --force-recreate api`. После проверки восстановите исходный режим через `DEMO=false docker compose up -d --no-deps --force-recreate api`. Дождитесь ответа 200 от /health/live после каждого пересоздания.

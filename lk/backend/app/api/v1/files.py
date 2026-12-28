@@ -11,11 +11,13 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import deletions
-from app.api.auth import Account, SessionRoute
-from app.api.chats import require_owned_chat
-from app.api.common import authorize, check, identifier
-from app.schemas import Attachment, ErrorBody
+from app.api.v1.auth import Account, SessionRoute
+from app.api.v1.common import authorize, error_responses
+from app.api.v1.schemas import Attachment
+from app.application import deletions
+from app.application.authorization import require_owned_chat
+from app.core.errors import check, identifier
+from app.domain.models import ErrorBody
 
 router = APIRouter(
     route_class=SessionRoute, prefix="/api/v1/chats/{chat_id}/attachments", tags=["Файлы"]
@@ -110,7 +112,12 @@ async def single_file(request: Request, user: Account) -> None:
     check(len(form.multi_items()) == 1 and "file" in form, 422)
 
 
-@router.post("", status_code=202, dependencies=[Depends(single_file)])
+@router.post(
+    "",
+    status_code=202,
+    dependencies=[Depends(single_file)],
+    responses=error_responses(400, 413, 415, 429),
+)
 def upload(request: Request, user: Account, chat_id: str, file: UploadFile) -> Attachment:
     chat = identifier(chat_id)
     attachment_id = uuid4()
@@ -200,7 +207,7 @@ def status(request: Request, user: Account, chat_id: str, attachment_id: str) ->
     )
 
 
-@router.delete("/{attachment_id}", status_code=204)
+@router.delete("/{attachment_id}", status_code=204, responses=error_responses(409))
 def delete_file(request: Request, user: Account, chat_id: str, attachment_id: str) -> None:
     chat = identifier(chat_id)
     with request.app.state.engine.begin() as db:

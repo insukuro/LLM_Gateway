@@ -32,19 +32,7 @@ services:
     ports: ["127.0.0.1:8443:8000"]
     volumes: ["./.tls:/tls:ro", "uploads:/uploads", "deletions:/deletions"]
     tmpfs: ["/tmp:size=48m"]
-    command:
-      - uvicorn
-      - app.main:create_app
-      - --factory
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --no-access-log
-      - --ssl-keyfile
-      - /tls/key.pem
-      - --ssl-certfile
-      - /tls/cert.pem
+    command: ["python", "-m", "app.main", "--tls"]
     environment:
       UVICORN_LIMIT_CONCURRENCY: ${UVICORN_LIMIT_CONCURRENCY:-48}
       DATABASE_URL: &db_url postgresql+psycopg://lk_app:${APP_PASSWORD}@db/lk
@@ -108,7 +96,7 @@ services:
   retention:
     volumes: ["deletions:/deletions"]
     image: lk-api:dev
-    command: ["python", "-m", "app.maintenance", "cleanup", "--watch"]
+    command: ["python", "-m", "app.workers.maintenance", "cleanup", "--watch"]
     read_only: true
     restart: on-failure
     environment:
@@ -147,7 +135,7 @@ services:
     environment:
       ROUTER_TOKEN: ${ROUTER_TOKEN}
       EVENTS_REDIS_URL: redis://events-redis:6379/0
-    command: ["uvicorn","app.router_stub:create_stub","--factory","--host","0.0.0.0","--no-access-log"]
+    command: ["uvicorn","stubs.router:create_stub","--factory","--host","0.0.0.0","--no-access-log"]
   manage:
     volumes: ["deletions:/deletions"]
     profiles: [tools]

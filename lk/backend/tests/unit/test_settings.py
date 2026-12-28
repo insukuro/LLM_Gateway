@@ -1,6 +1,6 @@
 import pytest
-from app.accounts import acceptable, normalize
-from app.settings import Settings
+from app.application.accounts import acceptable, normalize
+from app.core.settings import Settings
 from pydantic import ValidationError
 
 
@@ -30,7 +30,7 @@ def test_config(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_external_connections_require_tls(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.settings import EventSettings, RouterSettings
+    from app.core.settings import EventSettings, RouterSettings
 
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://localhost/test")
     monkeypatch.setenv("ROUTER_TOKEN", "x" * 32)

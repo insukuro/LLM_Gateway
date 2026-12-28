@@ -1,10 +1,10 @@
 from uuid import uuid4
 
 import pytest
-from app import router_stub
-from app.router_stub import create_stub
-from app.schemas import Done, ModelCatalog, Pending
+from app.domain.models import Done, ModelCatalog, Pending
 from fastapi.testclient import TestClient
+from stubs import router as router_stub
+from stubs.router import create_stub
 
 
 def test_router(monkeypatch: pytest.MonkeyPatch) -> None:

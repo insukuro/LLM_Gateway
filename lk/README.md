@@ -79,8 +79,12 @@ sh start.sh
 История доступна через `GET /chats/{chat_id}/messages`.
 
 Для каждого нового сообщения выбирайте уникальный `request_id`. При обрыве связи
-повторите исходный запрос с тем же ID. Сервер вернёт текущее состояние без повторного
+повторите исходный запрос с тем же ID. Сервер вернёт `200` и текущее состояние без повторного
 списания. Изменение тела при том же ID приведёт к `409`.
+
+Для следующей страницы `GET /chats` передайте значение `next_cursor` в параметре
+`cursor`. Список продолжается с позиции последнего показанного чата. Чтобы увидеть
+новые и недавно обновлённые чаты, запросите первую страницу без курсора.
 
 | Модель заглушки | Результат |
 | --- | --- |
@@ -110,6 +114,11 @@ API отклонит запрос с кодом `413`.
 для PDF — 20 страниц, для DOCX после распаковки — 50 МиБ.
 PDF с шифрованием, формами, встроенными файлами или сценариями отклоняются.
 
+Для DOCX сервер проверяет число страниц в метаданных и явные разрывы в тексте.
+Если хотя бы одна проверка показывает больше 20 страниц, файл получит статус `failed`.
+Автоматическую разбивку на страницы сервер не рассчитывает. При отсутствии или
+неточности метаданных фактическое число страниц может отличаться.
+
 ## Тесты
 
 Для автоматических проверок нужны Python 3.12 и `uv`. Сначала запустите стенд.
@@ -130,27 +139,37 @@ PDF с шифрованием, формами, встроенными файла
 
 ## Как устроен бэкенд
 
-1. [FastAPI](backend/app/main.py) проверяет сессию и [права](backend/app/access.py).
-   [Обработчик запроса](backend/app/api/requests.py) проверяет чат, модель и `request_id`.
-2. [Модуль сообщений](backend/app/messages.py) собирает контекст и сохраняет сообщение
-   и задание в PostgreSQL. После фиксации транзакции API отвечает `202`.
+[main.py](backend/app/main.py) собирает приложение FastAPI и подключает обработчики
+из [api/v1](backend/app/api/v1). Общие настройки, ошибки и журналирование находятся
+в [core](backend/app/core).
+
+1. После проверки сессии [обработчик API](backend/app/api/v1/requests.py) передаёт
+   сообщение в [сценарий отправки](backend/app/application/requests.py).
+   Он проверяет права, чат, вложения и `request_id`. При повторе возвращает
+   текущее состояние запроса с кодом `200`.
+2. Для нового запроса сценарий получает каталог моделей и повторно проверяет права.
+   [Модуль сообщений](backend/app/infrastructure/messages.py) загружает историю
+   и сохраняет сообщение и задание в PostgreSQL. После фиксации транзакции API отвечает `202`.
 3. [Обработчик доставки](backend/app/workers/delivery.py) отправляет запрос через
-   [клиент Router](backend/app/router_client.py) и сохраняет ответ, даже если пользователь закрыл вкладку.
+   [клиент Router](backend/app/infrastructure/router_client.py) и сохраняет ответ, даже если пользователь закрыл вкладку.
 4. [Обработчик событий](backend/app/workers/events.py) отдельно получает расход и инциденты
    из потока Redis `gateway:events:v2`. Он подтверждает событие после записи в PostgreSQL.
+   При перезапуске он завершает незаконченные подтверждения из `pending_event_ack`.
+   Для восстановленной записи `acked_at` хранит время сверки с Redis.
    Повторное событие с тем же `event_id` не меняет статистику.
 
 В локальном стенде `cache` хранит сессии и кэш прав, а `events-redis` принимает
-события [заглушки](backend/app/router_stub.py). Распознавание выполняется
+события [заглушки](backend/stubs/router.py). Распознавание выполняется
 в отдельном контейнере без доступа к сети.
 
 | Задача | Где искать |
 | --- | --- |
-| Вход и сессии | [auth.py](backend/app/api/auth.py), [accounts.py](backend/app/accounts.py) |
-| Пользователи, роли и исключения | [users.py](backend/app/api/users.py), [roles.py](backend/app/api/roles.py), [overrides.py](backend/app/api/overrides.py) |
-| Чаты, загрузка и OCR | [chats.py](backend/app/api/chats.py), [files.py](backend/app/api/files.py), [координатор](backend/app/workers/ocr.py), [извлечение текста](ocr/extract.py) |
-| Отчёты и аудит | [reports.py](backend/app/api/reports.py), [admin.py](backend/app/api/admin.py) |
-| Структура данных | [Схемы API](backend/app/schemas.py), [схемы событий](backend/app/event_schemas.py), [миграции](backend/migrations/versions) |
+| Вход и сессии | [auth.py](backend/app/api/v1/auth.py), [accounts.py](backend/app/application/accounts.py) |
+| Права доступа | [Правила](backend/app/domain/permissions.py), [загрузка и кэш](backend/app/infrastructure/access.py), [проверки в транзакции](backend/app/application/authorization.py) |
+| Пользователи, роли и исключения | [users.py](backend/app/api/v1/users.py), [roles.py](backend/app/api/v1/roles.py), [overrides.py](backend/app/api/v1/overrides.py) |
+| Чаты, загрузка и OCR | [chats.py](backend/app/api/v1/chats.py), [files.py](backend/app/api/v1/files.py), [координатор](backend/app/workers/ocr.py), [извлечение текста](ocr/extract.py) |
+| Отчёты и аудит | [reports.py](backend/app/api/v1/reports.py), [admin.py](backend/app/api/v1/admin.py) |
+| Структура данных | [Общие типы](backend/app/domain/models.py), [схемы API](backend/app/api/v1/schemas.py), [схемы событий](backend/app/infrastructure/event_schemas.py), [миграции](backend/migrations/versions) |
 
 ## Настройки
 
@@ -162,7 +181,7 @@ PDF с шифрованием, формами, встроенными файла
 | `PUBLIC_ORIGIN` | Разрешённый источник запросов. Локально — `https://localhost:8443` |
 | `LOCAL_DOCS` | Включает Swagger и OpenAPI. Для закрытого стенда задайте `false` |
 | `DEMO` | При `true` действует лимит 100 000 символов на пользователя по всем чатам. Вложения учитываются при каждой отправке, история и ответы исключены |
-| `UVICORN_LIMIT_CONCURRENCY` | Порог для открытых соединений и активных задач API. По умолчанию 48. При перегрузке возможен `503` с записью `CONCURRENCY_LIMIT` в журнале |
+| `UVICORN_LIMIT_CONCURRENCY` | Порог для открытых соединений и активных задач API. По умолчанию 48, минимум 2. При перегрузке API возвращает `503` с JSON-ошибкой и пишет `CONCURRENCY_LIMIT` в журнал |
 | `ROUTER_SUBMIT_WAIT_SECONDS` | Срок повторной отправки после `429` или `503` от Router. По умолчанию 60 секунд |
 | `OCR_CONFIDENCE` | Порог уверенности распознавания. По умолчанию 70 |
 
@@ -210,7 +229,7 @@ PDF с шифрованием, формами, встроенными файла
 <details>
 <summary>Служебные команды владельца</summary>
 
-Запускайте команды через `docker compose run --rm manage python -m app.maintenance`,
+Запускайте команды через `docker compose run --rm manage python -m app.workers.maintenance`,
 добавляя аргументы из таблицы. UUID владельца можно получить через `GET /auth/me`.
 Действия записываются в журнал.
 
@@ -241,7 +260,7 @@ PDF с шифрованием, формами, встроенными файла
 
 Чаты доступны 30 дней с момента создания. Срок хранения аудита, расхода
 и инцидентов — 90 дней, ошибочных событий — 7 дней. Контейнер `retention`
-запускает [очистку](backend/app/maintenance.py) каждый час.
+запускает [очистку](backend/app/workers/maintenance.py) каждый час.
 
 Команда `sh backup.sh` создаёт и проверяет зашифрованный дамп PostgreSQL
 в `.local/backups/`. Данные Redis и файлы из очереди OCR в дамп не входят.
@@ -256,7 +275,7 @@ PDF с шифрованием, формами, встроенными файла
 <summary>Проверка архива и восстановление в отдельную базу</summary>
 
 Остановите запись в рабочую базу. Убедитесь, что очередь `pending_deletions`
-пуста и [журнал удалений](backend/app/deletions.py) доступен. Дампы до миграции
+пуста и [журнал удалений](backend/app/application/deletions.py) доступен. Дампы до миграции
 `005` не поддерживают автоматическое применение последующих удалений.
 
 Подставьте имя архива и свободное имя базы с префиксом `restore_`.
@@ -273,7 +292,7 @@ sh backup.sh restore .local/backups/lk-YYYYMMDDhhmmss.dump.cms restore_check
 Рабочая база останется прежней. При необходимости повторно примените журнал к копии.
 
 ```sh
-docker compose run --rm -T manage python -m app.maintenance replay-deletions restore_check
+docker compose run --rm -T manage python -m app.workers.maintenance replay-deletions restore_check
 ```
 
 </details>
