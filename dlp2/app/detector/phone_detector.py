@@ -7,7 +7,22 @@ import unicodedata
 
 from app.detector.models import Finding
 
-PHONE_KEYWORDS = ("тел", "телефон", "звоните", "звон", "моб", "мобильн", "phone", "call")
+PHONE_KEYWORDS = (
+    "тел",
+    "телефон",
+    "телефона",
+    "телефону",
+    "телефоном",
+    "телефоне",
+    "звоните",
+    "звон",
+    "моб",
+    "мобильный",
+    "мобильного",
+    "мобильному",
+    "phone",
+    "call",
+)
 _INVISIBLE = set("\u00a0\u202f\u2007\u200b\u200c\u200d\ufeff")
 
 
@@ -47,22 +62,26 @@ def _normalize(digits: str) -> str | None:
     return None
 
 
+# Допустимые разделители: пробелы, точки, дефисы и разные виды тире.
+_SEP = r"[ \t\u00a0\u202f\u2007.‐‑–—-]*"
+
 _PATTERNS = [
-    # +7 с цифрами и невидимыми символами без пробелов
-    re.compile(r"(?<!\d)(\+7[\d\u200b\u200c\u200d\ufeff]{10,16})(?!\d)"),
-    # +7 900 123-45-67 / +7 (900) 123-45-67
+    # +7 с цифрами и невидимыми символами.
     re.compile(
-        r"(?<!\d)(\+7[\s\-]*\(?\d{3}\)?[\s\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2})(?!\d)"
+        r"(?<!\d)(\+7[\d\u200b\u200c\u200d\ufeff]{10,16})(?!\d)"
     ),
-    # 8 900 123 45 67
+
+    # Мобильные и городские номера с префиксом +7, 7 или 8.
     re.compile(
-        r"(?<!\d)(8[\s\-]+\(?\d{3}\)?[\s\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2})(?!\d)"
+        rf"(?<![\w+])((?:\+7|[78]){_SEP}"
+        rf"(?:\(\d{{4}}\){_SEP}\d{{2}}|(?:\(\d{{3}}\)|\d{{3}}){_SEP}\d{{3}})"
+        rf"{_SEP}\d{{2}}{_SEP}\d{{2}})(?!\w)"
     ),
-    # голый 89001234567
-    re.compile(r"(?<!\d)(8\d{10})(?!\d)"),
-    # (900) 000-00-00
+
+    # Десятизначный мобильный номер без префикса.
     re.compile(
-        r"(?<!\d)(\(?9\d{2}\)?[\s\-]+\d{3}[\s\-]*\d{2}[\s\-]*\d{2})(?!\d)"
+        rf"(?<!\w)((?:\(9\d{{2}}\)|9\d{{2}}){_SEP}"
+        rf"\d{{3}}{_SEP}\d{{2}}{_SEP}\d{{2}})(?!\w)"
     ),
 ]
 
@@ -78,19 +97,15 @@ def detect_phone(text: str) -> list[Finding]:
             if _normalize(digits) is None:
                 continue
 
-            has_plus = raw.lstrip().startswith("+")
-            has_sep = bool(re.search(r"[\s\-\(\)]", raw))
-            continuous_8 = (
-                digits.startswith("8")
-                and len(digits) == 11
-                and not has_sep
-                and not has_plus
+            # Неоднозначные форматы требуют телефонного контекста.
+            needs_keyword = (
+                len(digits) == 10
+                or raw.startswith("7")
+                or (raw.startswith("8") and raw.isdigit())
             )
-            local_10 = len(digits) == 10 and digits.startswith("9")
 
-            if continuous_8 or local_10:
-                if not _keyword_before(text, start):
-                    continue
+            if needs_keyword and not _keyword_before(text, start):
+                continue
 
             candidates.append(
                 Finding(type="phone", start=start, length=end - start, value=raw)

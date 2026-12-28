@@ -1,5 +1,7 @@
 """Тесты детекторов email и phone."""
 
+import pytest
+
 from app.detector.email_detector import detect_email
 from app.detector.engine import count_entities, detect_all
 from app.detector.phone_detector import detect_phone
@@ -149,3 +151,82 @@ def test_email_long_string_no_spaces_fast():
     findings = detect_all(text)
     emails = [f for f in findings if f.type == "email"]
     assert len(emails) == 1
+
+
+# ----- Задача 684: дополнительные форматы телефонов -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("8(900)000-00-00", "8(900)000-00-00"),
+        ("8(900) 000 00 00", "8(900) 000 00 00"),
+        ("8900 000 00 00", "8900 000 00 00"),
+        ("+7 (900) 000–00–00", "+7 (900) 000–00–00"),
+        ("+7.900.000.00.00", "+7.900.000.00.00"),
+        ("+7 (3452) 00-00-00", "+7 (3452) 00-00-00"),
+        ("телефон 79000000000", "79000000000"),
+        ("телефон 7 900 000 00 00", "7 900 000 00 00"),
+        ("телефона 89000000000", "89000000000"),
+        ("номер телефона для связи 89000000000", "89000000000"),
+        ("моб. 9000000000", "9000000000"),
+    ],
+    ids=[
+        "8-parentheses-dashes",
+        "8-parentheses-spaces",
+        "8-continuous-prefix",
+        "long-dashes",
+        "dots",
+        "city-code-four-digits",
+        "keyword-7-continuous",
+        "keyword-7-spaces",
+        "keyword-genitive",
+        "keyword-extended-context",
+        "mobile-short-keyword",
+    ],
+)
+def test_phone_additional_formats(text, expected):
+    """Проверка дополнительных форматов российских телефонов."""
+    findings = detect_phone(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "phone"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Заказ 89000000000",
+        "Дата 12.05.2024",
+        "Артикул 79000000000",
+        "ИНН 0000000018",
+        "Артикул 9000000000",
+        "Номер заказа 79000000000",
+        "Код товара 89000000000",
+        "Дата рождения 01.02.1990",
+        "Счёт 40817810099910004312",
+        "Код подтверждения 123456",
+    ],
+    ids=[
+        "order-number",
+        "date",
+        "article-11-digits",
+        "inn",
+        "article-10-digits",
+        "order-7-prefix",
+        "product-code",
+        "birth-date",
+        "bank-account",
+        "confirmation-code",
+    ],
+)
+def test_phone_additional_negative_examples(text):
+    """Телефонный детектор не должен находить посторонние номера."""
+    assert detect_phone(text) == []
