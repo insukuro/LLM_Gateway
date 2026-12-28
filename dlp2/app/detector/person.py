@@ -8,7 +8,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.detector.models import Finding
-from app.detector.person_rules import person_rules, validated_model_name
+from app.detector.person_rules import longest_person_findings, person_rules, validated_model_name
 
 
 class PersonRecognizer:
@@ -66,7 +66,7 @@ class PersonRecognizer:
             if (candidate.start, candidate.end) not in spans:
                 findings.append(candidate)
                 spans.add((candidate.start, candidate.end))
-        return findings
+        return longest_person_findings(findings)
 
 
 person_recognizer = PersonRecognizer()

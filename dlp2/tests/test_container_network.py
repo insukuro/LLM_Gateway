@@ -15,7 +15,9 @@ def test_compose_uses_internal_network_and_published_https():
     compose = yaml.safe_load((Path(__file__).parents[1] / "compose.tls.yml").read_text())
     assert compose["networks"]["isolated"]["internal"] is True
     assert compose["services"]["dlp2"]["networks"] == ["isolated"]
-    assert compose["services"]["dlp2"]["ports"]
+    assert "ports" not in compose["services"]["dlp2"]
+    assert set(compose["services"]["proxy"]["networks"]) == {"isolated", "frontend"}
+    assert compose["services"]["proxy"]["ports"]
     assert compose["services"]["dlp2"]["read_only"] is True
 
 

@@ -9,8 +9,6 @@ services:
       DLP_TLS_CA_FILE: /run/dlp-tls/ca.crt
       DLP_TLS_SERVER_NAME: ${DLP_TLS_SERVER_NAME:?Set the Router-facing DNS name}
       DLP_HTTPS_PORT: "443"
-    ports:
-      - "${DLP_PUBLISH_ADDRESS:-0.0.0.0}:${DLP_PUBLISH_PORT:-443}:443"
     volumes:
       - type: bind
         source: ${DLP_TLS_CERT_HOST_PATH:?Set the certificate path}
@@ -35,6 +33,18 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+  proxy:
+    image: haproxy:3.2.0-alpine
+    ports:
+      - "${DLP_PUBLISH_ADDRESS:-0.0.0.0}:${DLP_PUBLISH_PORT:-443}:443"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - isolated
+      - frontend
+    depends_on:
+      - dlp2
 networks:
   isolated:
     internal: true
+  frontend: {}

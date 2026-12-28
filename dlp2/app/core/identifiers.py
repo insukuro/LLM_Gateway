@@ -9,20 +9,26 @@ from app.detector.phone_detector import detect_phone
 
 _OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _POSSIBLE_VALUE = re.compile(r"[0-9]{7,}|[A-Za-z0-9]{17}")
+_UUID = re.compile(r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\Z")
 
 
 def opaque_identifier(value: str) -> bool:
+    if _UUID.fullmatch(value):
+        return True
     return bool(_OPAQUE.fullmatch(value)) and not any(
         detector(value) for detector in (detect_api_key, detect_card, detect_snils, detect_phone)
     )
 
 
 def safe_error_id(value: str | None) -> str | None:
+    if value and _UUID.fullmatch(value):
+        return value
     # Errors can occur before the request body has been validated.
     return value if value and opaque_identifier(value) and not _POSSIBLE_VALUE.search(value) else None
 
 
 def identifiers_are_safe(ids: list[str], texts: list[str]) -> bool:
+    ids = [value for value in ids if not _UUID.fullmatch(value)]
     if any(_OPAQUE.fullmatch(value) and not opaque_identifier(value) for value in ids):
         return False
     if any(not opaque_identifier(value) and (

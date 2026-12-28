@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     DLP_DETECT_PERSON: bool = False
     DLP_DETECT_ADDRESS: bool = False
     DLP_PERSON_CONTEXT_WORDS: list[str] = ["фио", "гражданин", "гражданка", "директор"]
-    DLP_ADDRESS_STREET_MARKERS: list[str] = ["ул", "улица", "проспект", "пр", "переулок", "пер", "шоссе"]
+    DLP_ADDRESS_STREET_MARKERS: list[str] = ["ул", "улица", "проспект", "пр", "пр-т", "переулок", "пер", "шоссе", "мкр", "микрорайон", "наб", "набережная"]
     DLP_ADDRESS_HOUSE_MARKERS: list[str] = ["д", "дом"]
     DLP_ADDRESS_APARTMENT_MARKERS: list[str] = ["кв", "квартира"]
     DLP_ADDRESS_CITY_MARKERS: list[str] = ["г", "город"]

@@ -176,9 +176,9 @@ def test_detection_is_repeatable_and_keeps_distinct_overlaps(monkeypatch):
     assert result["incident"]["entity_counts"]["person"] == 1
 
 
-def test_nested_findings_are_preserved():
+def test_only_longest_nested_person_is_returned():
     findings = person_rules("Иван Петров Иванович")
-    assert {f.length for f in findings if f.start == 0} == {11, 20}
+    assert {f.length for f in findings if f.start == 0} == {20}
 
 
 def test_winner_identity_is_stable_when_coverage_differs():

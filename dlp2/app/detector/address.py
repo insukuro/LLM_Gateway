@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from app.core.config import settings
 from app.detector.models import Finding
 
-_TOKEN = re.compile(r"[А-Яа-яЁё]+|[0-9]+|[^\s]")
+_TOKEN = re.compile(r"(?i:пр-т)|[А-Яа-яЁё]+|[0-9]+|[^\s]")
 _WORD = re.compile(r"[А-Яа-яЁё]+\Z")
 _NUMBER = re.compile(r"[0-9]+\Z")
 
@@ -61,6 +61,12 @@ def detect_address(text: str) -> list[Finding]:
         j = _skip(tokens, i + 1, {"."})
         words = 0
         while j < len(tokens) and words < settings.DLP_ADDRESS_MAX_STREET_WORDS:
+            if words == 0 and _NUMBER.fullmatch(tokens[j].text) and (
+                j + 1 < len(tokens) and _WORD.fullmatch(tokens[j + 1].text)
+            ):
+                words += 1
+                j += 1
+                continue
             if not _WORD.fullmatch(tokens[j].text) or tokens[j].lower in house:
                 break
             words += 1

@@ -125,7 +125,10 @@ def person_rules(text: str) -> list[Finding]:
                 i > 0 and tokens[i - 1].text in {":", "."} and i > 1
                 and tokens[i - 2].lower in contexts
             ) or (i > 0 and tokens[i - 1].lower in contexts)
-            if contextual and first.lower in _NAMES:
+            if contextual and (first.lower in _NAMES or (
+                bool(_CYRILLIC.fullmatch(first.text)) and first.text[0].isupper()
+                and len(first.text) >= 2 and first.lower not in _EXCLUDED
+            )):
                 pair |= (
                     bool(_CYRILLIC.fullmatch(second.text)) and second.text[0].isupper()
                     and second.lower not in _EXCLUDED and second.lower not in contexts
@@ -148,4 +151,15 @@ def person_rules(text: str) -> list[Finding]:
             value = text[start_char:end_char]
             if "\n" not in value:
                 findings.append(Finding("person", start_char, end_char - start_char, value))
-    return findings
+    return longest_person_findings(findings)
+
+
+def longest_person_findings(findings: list[Finding]) -> list[Finding]:
+    """Keep maximal spans; retain distinct, partially overlapping names."""
+    result: list[Finding] = []
+    end = -1
+    for finding in sorted(findings, key=lambda f: (f.start, -f.length)):
+        if finding.end > end:
+            result.append(finding)
+            end = finding.end
+    return result
