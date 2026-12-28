@@ -231,17 +231,57 @@ def test_failure_is_safe_and_replayed(api, monkeypatch, caplog):
     assert SECRET not in caplog.text
 
 
-def test_mask_integrity_failure_is_closed(api, monkeypatch, caplog):
+def test_repeated_secret_is_masked_across_fragments(api, monkeypatch, caplog):
+    """Пропущенный детектором повтор должен быть замаскирован."""
+
     def incomplete_detection(fragments):
         return {"a": [Finding("email", 0, len(SECRET), SECRET)], "b": []}
 
     monkeypatch.setattr(detector_pipeline, "_findings_for_fragments", incomplete_detection)
+
     data = {
         "request_id": "r1",
-        "fragments": [{"id": "a", "text": SECRET}, {"id": "b", "text": SECRET}],
+        "fragments": [
+            {"id": "a", "text": SECRET},
+            {"id": "b", "text": SECRET},
+        ],
     }
+
+    api.post(PATH, json=data, headers=HEADERS)
+    done = wait_done(api, "r1", HEADERS)
+
+    assert done["status"] == "done"
+    assert SECRET not in json.dumps(done)
+    assert SECRET not in caplog.text
+
+    text1 = done["fragments"][0]["text"]
+    text2 = done["fragments"][1]["text"]
+
+    assert text1 == text2
+    assert text1.startswith("{{DLP_EMAIL_")
+
+
+def test_mask_integrity_failure_is_closed(api, monkeypatch, caplog):
+    """При реальной ошибке маскирования исходные данные не возвращаются."""
+
+    def broken_placeholder(entity_type, index, used):
+        return SECRET
+
+    monkeypatch.setattr(
+        "app.detector.masking._make_placeholder",
+        broken_placeholder,
+    )
+
+    data = {
+        "request_id": "r1",
+        "fragments": [
+            {"id": "a", "text": SECRET},
+        ],
+    }
+
     api.post(PATH, json=data, headers=HEADERS)
     failed = wait_done(api, "r1", HEADERS)
+
     assert failed["status"] == "failed"
     assert SECRET not in json.dumps(failed)
     assert SECRET not in caplog.text

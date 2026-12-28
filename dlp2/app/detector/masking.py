@@ -121,12 +121,44 @@ def mask_package(
     fragments: list[dict[str, str]],
     findings_by_fragment: dict[str, list[Finding]],
 ) -> dict[str, Any]:
+    # Собираем найденные значения из всех фрагментов пакета.
+    types: dict[str, str] = {}
+
+    for fragment in fragments:
+        for hit in findings_by_fragment.get(fragment["id"], []):
+            if hit.value:
+                types.setdefault(hit.value, hit.type)
+
+    # Ищем только отдельные значения, исключая части слов и чисел.
+    repeats = {
+        value: re.compile(rf"(?<!\w){re.escape(value)}(?!\w)")
+        for value in types
+    }
+
     cleaned: dict[str, list[ResolvedSpan]] = {}
+
     for frag in fragments:
         fid = frag["id"]
         text = frag.get("text", "")
-        raw = findings_by_fragment.get(fid, [])
-        # A placeholder supplied by a caller can itself contain a sensitive value.
+        raw = list(findings_by_fragment.get(fid, []))
+
+        # Запоминаем позиции, уже найденные детекторами.
+        known = {(hit.start, hit.end) for hit in raw}
+
+        # Ищем повторы обнаруженных значений в текущем фрагменте.
+        for value, pattern in repeats.items():
+            for match in pattern.finditer(text):
+                if match.span() not in known:
+                    raw.append(
+                        Finding(
+                            type=types[value],
+                            start=match.start(),
+                            length=len(value),
+                            value=value,
+                        )
+                    )
+
+        # Обрабатываем пересечения исходных находок и повторов.
         cleaned[fid] = resolve_overlaps_with_text(text, raw)
 
     all_findings: list[FragmentFinding] = []
@@ -177,15 +209,11 @@ def mask_package(
             text = text[: finding.start] + placeholder + text[finding.end :]
         masked_fragments.append({"id": fid, "text": text})
 
-    original_values = [
-        finding.value
-        for frag in fragments
-        for finding in findings_by_fragment.get(frag["id"], [])
-        if finding.value
-    ]
+    # Итоговая проверка использует те же границы,
+    # что и поиск повторных значений.
     for frag in masked_fragments:
-        for value in original_values:
-            if value and value in frag["text"]:
+        for pattern in repeats.values():
+            if pattern.search(frag["text"]):
                 raise RuntimeError(
                     "masking integrity error: original value remains after replacement"
                 )
