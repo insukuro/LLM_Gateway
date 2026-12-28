@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from typing import Iterable
+from collections.abc import Iterable
 
 from app.detector.models import Finding
 
@@ -50,7 +50,7 @@ def _whole_near(text: str, start: int, end: int, keywords: Iterable[str], window
                 return True
     return False
 
-def _add(findings: list[Finding], etype: str, m: re.Match, text: str, kws: tuple[str, ...]) -> None:
+def _add(findings: list[Finding], etype: str, m: re.Match[str], text: str, kws: tuple[str, ...]) -> None:
     if not _whole_near(text, m.start(), m.end(), kws):
         return
     findings.append(
