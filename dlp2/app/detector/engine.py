@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from app.core.config import settings
 from app.detector.address import detect_address
-from app.detector.person import person_recognizer
 from app.detector.email_detector import detect_email
 from app.detector.format_detectors import (
     detect_api_key,
@@ -33,6 +32,7 @@ from app.detector.keyword_detectors import (
     detect_vehicle_sts,
 )
 from app.detector.models import Finding
+from app.detector.person import person_recognizer
 from app.detector.phone_detector import detect_phone
 
 
