@@ -1,12 +1,34 @@
 #!/bin/sh
-# Запуск из lk. Для полной проверки нужны Docker Compose, uv и локальный .env.
+# Полный прогон собирает образы. Для разработки достаточно локальной .venv и БД.
 set -eu
-docker compose build api ocr
+cd "$(dirname "$0")"
+
+case "${1:-full}" in
+    quick) mode=quick ;;
+    full) mode=full ;;
+    *) echo "Использование: sh check.sh [quick|full] [аргументы pytest]" >&2; exit 2 ;;
+esac
+if [ "$#" -gt 0 ]; then shift; fi
+
+if [ "$mode" = full ]; then
+    docker compose build api ocr
+    docker compose run --rm --no-deps -T ocr python check.py
+fi
 docker compose up -d --wait db cache
-docker compose run --rm --no-deps -T ocr python check.py
+
 cd backend
-uv sync --frozen
-uv run --frozen ruff check app tests migrations ../ocr
-uv run --frozen ruff format --check app tests migrations ../ocr
-uv run --frozen mypy --config-file ../../pyproject.toml app tests migrations
-LK_INTEGRATION=1 LK_CONTAINERS=1 uv run --frozen python -m pytest -q
+if [ "$mode" = full ] || [ ! -x .venv/bin/pytest ]; then
+    uv sync --frozen
+fi
+
+.venv/bin/ruff check app tests migrations ../ocr
+.venv/bin/ruff format --check app tests migrations ../ocr
+.venv/bin/mypy --config-file ../../pyproject.toml app tests migrations
+
+export LK_INTEGRATION=1
+if [ "$mode" = full ]; then
+    export LK_CONTAINERS=1
+else
+    export LK_CONTAINERS=0
+fi
+.venv/bin/python -m pytest -q "$@"

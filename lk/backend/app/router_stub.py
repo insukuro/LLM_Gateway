@@ -3,10 +3,10 @@
 import hashlib
 import json
 import os
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from time import time
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
@@ -64,6 +64,11 @@ class Operation(Strict):
     created_at: float
     result: Done | Blocked | Failed
 
+    def check_expiry(self) -> None:
+        # Идентификатор хранится сутки, но сам ответ доступен только десять минут.
+        if time() - self.created_at >= 600:
+            raise HTTPException(410)
+
 
 def select_model(body: Snapshot) -> str:
     preference = body.model_preference
@@ -97,7 +102,7 @@ def make_operation(body: Snapshot, model: str) -> Operation:
         )
     # В Redis заглушки сохраняем только результат и отпечаток, без переписки и вложений.
     fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
-    return Operation(fingerprint=fingerprint, created_at=time.time(), result=result)
+    return Operation(fingerprint=fingerprint, created_at=time(), result=result)
 
 
 def make_events(body: Snapshot, uid: str, model: str, operation: Operation) -> list[str]:
@@ -170,6 +175,60 @@ return nil
 """
 
 
+class Operations:
+    """Общий Redis на стенде или память одного экземпляра в контрактных тестах."""
+
+    def __init__(self, storage: Redis | None) -> None:
+        self.storage = storage
+        self.memory: dict[str, Operation] = {}
+
+    async def submit(self, uid: str, body: Snapshot) -> bool:
+        """Возвращает True только при первой отправке."""
+        key = f"stub:{uid}:{body.request_id}"
+        model = select_model(body)
+        operation = make_operation(body, model)
+        if self.storage is None:
+            previous = self.memory.get(key)
+            self.memory.setdefault(key, operation)
+        else:
+            try:
+                raw = await self.storage.execute_command(
+                    "EVAL",
+                    PUBLISH,
+                    2,
+                    key,
+                    "gateway:events:v2",
+                    operation.model_dump_json(),
+                    *make_events(body, uid, model, operation),
+                )
+            except RedisError:
+                raise HTTPException(503) from None
+            previous = Operation.model_validate_json(raw) if raw else None
+
+        if previous is None:
+            return True
+        if previous.fingerprint != operation.fingerprint:
+            raise HTTPException(409)
+        previous.check_expiry()
+        return False
+
+    async def get(self, uid: str, request_id: UUID) -> Operation:
+        key = f"stub:{uid}:{request_id}"
+        if self.storage is None:
+            operation = self.memory.get(key)
+        else:
+            try:
+                raw = await self.storage.get(key)
+            except RedisError:
+                raise HTTPException(503) from None
+            operation = Operation.model_validate_json(raw) if raw else None
+
+        if operation is None:
+            raise HTTPException(404)
+        operation.check_expiry()
+        return operation
+
+
 def create_stub() -> FastAPI:
     url = os.getenv("EVENTS_REDIS_URL")
     storage = (
@@ -193,8 +252,7 @@ def create_stub() -> FastAPI:
             await storage.aclose()
 
     app = FastAPI(dependencies=[Depends(actor)], lifespan=lifespan)
-    # Контрактные тесты могут запустить заглушку автономно.
-    memory: dict[str, Operation] = {}
+    operations = Operations(storage)
 
     @app.get("/v1/models")
     async def models() -> ModelCatalog:
@@ -216,31 +274,7 @@ def create_stub() -> FastAPI:
     async def submit(
         body: Snapshot, response: Response, uid: str = Depends(actor)
     ) -> Pending:
-        key = f"stub:{uid}:{body.request_id}"
-        model = select_model(body)
-        operation = make_operation(body, model)
-        if storage:
-            try:
-                raw = await storage.eval(
-                    PUBLISH,
-                    2,
-                    key,
-                    "gateway:events:v2",
-                    operation.model_dump_json(),
-                    *make_events(body, uid, model, operation),
-                )
-            except RedisError:
-                raise HTTPException(503) from None
-            previous = Operation.model_validate_json(raw) if raw else None
-        else:
-            previous = memory.get(key)
-            memory.setdefault(key, operation)
-
-        if previous:
-            if previous.fingerprint != operation.fingerprint:
-                raise HTTPException(409)
-            if time.time() - previous.created_at >= 600:
-                raise HTTPException(410)
+        if not await operations.submit(uid, body):
             response.status_code = 200
         return Pending(
             request_id=str(body.request_id), chat_id=body.chat_id, status="pending"
@@ -250,19 +284,7 @@ def create_stub() -> FastAPI:
     async def result(
         request_id: UUID, uid: str = Depends(actor)
     ) -> Done | Blocked | Failed:
-        key = f"stub:{uid}:{request_id}"
-        if storage:
-            try:
-                raw = await storage.get(key)
-            except RedisError:
-                raise HTTPException(503) from None
-            operation = Operation.model_validate_json(raw) if raw else None
-        else:
-            operation = memory.get(key)
-        if not operation:
-            raise HTTPException(404)
-        if time.time() - operation.created_at >= 600:
-            raise HTTPException(410)
+        operation = await operations.get(uid, request_id)
         return operation.result
 
     return app

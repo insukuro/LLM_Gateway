@@ -2,6 +2,7 @@
 
 import hmac
 import json
+from time import monotonic
 from uuid import UUID, uuid4
 
 import httpx
@@ -11,10 +12,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
 from app.access import Access
-from app.api.auth import Account
+from app.api.auth import Account, SessionRoute
 from app.api.chats import check_chat_idle, require_owned_chat
 from app.api.common import authorize, check, identifier
-from app.api.files import find_attachment
 from app.messages import (
     append_message,
     charge_demo,
@@ -23,21 +23,27 @@ from app.messages import (
     save_request,
 )
 from app.router_client import catalog
+from app.safe_log import log
 from app.schemas import (
     ModelCatalog,
     Pending,
     Result,
     SendMessage,
 )
+from app.settings import Settings
 
-router = APIRouter(prefix="/api/v1", tags=["Запросы к модели"])
+router = APIRouter(route_class=SessionRoute, prefix="/api/v1", tags=["Запросы к модели"])
 result_adapter = TypeAdapter(Result)
 
 
 def load_catalog(request: Request, user_id: UUID) -> ModelCatalog:
+    started = monotonic()
     try:
-        return catalog(request.app.state.http, user_id)
+        available = catalog(request.app.state.http, user_id)
+        log("catalog", started=started, status=200)
+        return available
     except (httpx.HTTPError, ValidationError):
+        log("catalog", started=started, code="FAILED")
         raise HTTPException(503) from None
 
 
@@ -69,7 +75,7 @@ def get_result(user: Account, request: Request, request_id: str) -> Result:
     with request.app.state.engine.begin() as db:
         access = authorize(db, user, request)
         query = text("""
-            SELECT * FROM requests
+            SELECT request_id, chat_id, delivery_state, result FROM requests
             WHERE request_id = :request_id AND user_id = :user_id
         """)
         rows = db.execute(query, {"request_id": request_id, "user_id": access.user_id})
@@ -82,15 +88,33 @@ def get_result(user: Account, request: Request, request_id: str) -> Result:
 
 
 def ready_files(
-    db: Connection, access: Access, chat_id: UUID, ids: list[str]
+    db: Connection, access: Access, chat_id: UUID, ids: list[str], *, include_text: bool
 ) -> list[dict[str, str]]:
+    if not ids:
+        return []
+    check(access.can("attachment.upload", "chat", str(chat_id)))
+    file_ids = [identifier(value) for value in ids]
+
+    # До обращения к Router проверяем только готовность. Для снимка заново
+    # проверяем доступность всех файлов и читаем их текст одним запросом.
+    columns = "id, state, extracted_text" if include_text else "id, state"
+    query = text(f"""
+        SELECT {columns} FROM attachments
+        WHERE id = ANY(:ids) AND owner_id = :owner AND chat_id = :chat
+          AND expires_at > now()
+    """)
+    rows = db.execute(query, dict(ids=file_ids, owner=access.user_id, chat=chat_id))
+    files = {row.id: row for row in rows}
+
+    # Порядок строк в SQL не гарантирован. Для модели сохраняем порядок из запроса.
     attachments = []
-    if ids:
-        check(access.can("attachment.upload", "chat", str(chat_id)))
-    for file_id in ids:
-        row = find_attachment(db, chat_id, identifier(file_id), access.user_id)
-        check(row["state"] == "ready", 409)
-        attachments.append({"attachment_id": str(row["id"]), "text": row["extracted_text"]})
+    for file_id in file_ids:
+        if file_id not in files:
+            raise HTTPException(404)
+        row = files[file_id]
+        check(row.state == "ready", 409)
+        if include_text:
+            attachments.append({"attachment_id": str(file_id), "text": row.extracted_text})
     return attachments
 
 
@@ -156,13 +180,29 @@ def check_submission(
     return access, previous
 
 
+def fingerprint(body: SendMessage, key: str) -> str:
+    return hmac.digest(key.encode(), body.model_dump_json().encode(), "sha256").hex()
+
+
 def repeated(
-    previous: RowMapping, user_id: UUID, chat: UUID, fingerprint: str, response: Response
+    previous: RowMapping,
+    user_id: UUID,
+    chat: UUID,
+    body: SendMessage,
+    settings: Settings,
+    response: Response,
 ) -> Result:
     check(previous["user_id"] == user_id, 404)
-    check(
-        previous["chat_id"] == chat and previous["client_payload_hmac"] == fingerprint, 409
-    )
+    check(previous["chat_id"] == chat, 409)
+    # Повтор сверяем ключом первого приёма, даже после ротации.
+    version = previous["payload_hmac_version"]
+    key = settings.payload_hmac_key
+    if version != settings.payload_hmac_version:
+        old_key = (settings.payload_hmac_previous_keys or {}).get(version)
+        if old_key is None:
+            raise HTTPException(503)
+        key = old_key
+    check(hmac.compare_digest(previous["client_payload_hmac"], fingerprint(body, key)), 409)
     response.status_code = 200
     return result(previous)
 
@@ -175,17 +215,14 @@ def submit(
     settings = request.app.state.settings
     request_id = body.request_id
     check("\0" not in body.text + request_id, 422)
-    fingerprint = hmac.digest(
-        settings.payload_hmac_key.encode(), body.model_dump_json().encode(), "sha256"
-    ).hex()
 
     # Сетевой запрос не должен задерживать отзыв прав и блокировать чат.
     # Повтор уже принятой команды работает и во время сбоя каталога.
     with request.app.state.engine.begin() as db:
         access, previous = check_submission(db, user, request, chat, request_id)
         if previous is not None:
-            return repeated(previous, access.user_id, chat, fingerprint, response)
-        ready_files(db, access, chat, body.attachment_ids)
+            return repeated(previous, access.user_id, chat, body, settings, response)
+        ready_files(db, access, chat, body.attachment_ids, include_text=False)
         check_model_access(access, body)
 
     available = load_catalog(request, user["id"])
@@ -194,9 +231,9 @@ def submit(
         # Пока Router отвечал, другой процесс мог принять запрос или удалить файл.
         access, previous = check_submission(db, user, request, chat, request_id)
         if previous is not None:
-            return repeated(previous, access.user_id, chat, fingerprint, response)
+            return repeated(previous, access.user_id, chat, body, settings, response)
 
-        attachments = ready_files(db, access, chat, body.attachment_ids)
+        attachments = ready_files(db, access, chat, body.attachment_ids, include_text=True)
         allowed = select_models(available, access, body)
 
         # Внешний идентификатор не зависит от того, какой request_id прислал клиент.
@@ -216,7 +253,8 @@ def submit(
             request_id=request_id,
             chat_id=chat,
             user_id=access.user_id,
-            fingerprint=fingerprint,
+            fingerprint=fingerprint(body, settings.payload_hmac_key),
+            version=settings.payload_hmac_version,
             server_id=server_id,
             snapshot=snapshot,
             attachments=attachments,

@@ -24,7 +24,7 @@ class Paging:
         request: Request,
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         cursor: str | None = None,
-    ):
+    ) -> None:
         self.limit = limit
         self.cursor = cursor
         self.key = request.app.state.settings.cursor_key.encode()
@@ -63,20 +63,15 @@ class Paging:
             raise HTTPException(422)
         return int(value)
 
-    def page[T: Strict](
-        self, user_id: UUID, items: list[T], *, already_paged: bool = False
-    ) -> Page[T]:
-        """Для SQL с OFFSET пропускаем уже выданные строки только в самой базе."""
-        start = self.offset(user_id)
-        if not already_paged:
-            items = items[start:]
+    def params(self, user_id: UUID) -> dict[str, int]:
+        # Одна лишняя строка заменяет отдельный COUNT(*) для следующей страницы.
+        return {"limit": self.limit + 1, "offset": self.offset(user_id)}
 
-        # Запрашиваем одну лишнюю строку, чтобы обойтись без COUNT(*).
-        next_cursor = None
+    def page[T: Strict](self, user_id: UUID, items: list[T]) -> Page[T]:
+        cursor = None
         if len(items) > self.limit:
-            next_cursor = self.sign(user_id, start + self.limit)
-
-        return Page(items=items[: self.limit], next_cursor=next_cursor)
+            cursor = self.sign(user_id, self.offset(user_id) + self.limit)
+        return Page(items=items[: self.limit], next_cursor=cursor)
 
 
 Pager = Annotated[Paging, Depends()]

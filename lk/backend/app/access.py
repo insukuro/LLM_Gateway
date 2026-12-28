@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 from collections.abc import Collection
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from redis import Redis
 from sqlalchemy import text
@@ -74,6 +74,16 @@ class Access:
             member=rules.get("user", ["inherit"])[0],
         )
 
+    def chat_read_exceptions(self, default: bool) -> list[UUID]:
+        """Для SQL нужны только чаты, где итоговое право отличается от базового."""
+        return [
+            UUID(chat_id)
+            for scope, chat_id, permission in self.overrides
+            if scope == "chat"
+            and permission == "chat.read_own"
+            and self.can(permission, scope, chat_id) != default
+        ]
+
     def _load_roles(self, db: Connection) -> None:
         # LEFT JOIN сохраняет позицию роли, даже когда у неё нет явных прав.
         query = text("""
@@ -95,11 +105,11 @@ class Access:
             FROM resource_overrides AS o
             LEFT JOIN roles AS r ON o.subject_type = 'role' AND r.id = o.subject_id
             WHERE (o.subject_type = 'user' AND o.subject_id = :user_id)
-               OR (o.subject_type = 'role' AND o.subject_id IN (
-                   SELECT role_id FROM user_roles WHERE user_id = :user_id
-               ))
+               OR (o.subject_type = 'role' AND o.subject_id = ANY(:roles))
         """)
-        for row in db.execute(query, {"user_id": self.user_id}):
+        # Роли уже загружены. По их ID база может сразу найти исключения по индексу.
+        params = {"user_id": self.user_id, "roles": list(self.role_ids)}
+        for row in db.execute(query, params):
             key = (row.scope_type, row.scope_id, row.permission_key)
             source = "everyone" if row.position == 0 else row.subject_type
             rules = self.overrides.setdefault(key, {})
@@ -134,4 +144,39 @@ def revision(db: Connection, write: bool = False) -> int:
     lock = "UPDATE" if write else "SHARE"
     return int(
         db.execute(text("SELECT version FROM rbac_revision FOR " + lock)).scalar_one()
+    )
+
+
+def bump_revision(db: Connection, *, roles_changed: bool = False) -> None:
+    """Привязки и исключения сбрасывают кэш, но не меняют сам список ролей."""
+    db.execute(
+        text("""
+            UPDATE rbac_revision
+            SET version = version + 1, roles_version = roles_version + :increment
+        """),
+        {"increment": int(roles_changed)},
+    )
+
+
+def audit(
+    db: Connection,
+    uid: UUID,
+    action: str,
+    target: UUID | str,
+    outcome: str = "allowed",
+    reason: str | None = None,
+) -> None:
+    db.execute(
+        text("""
+            INSERT INTO audit_log (id, actor_id, action, target_id, outcome, reason_code)
+            VALUES (:id, :uid, :action, :target, :outcome, :reason)
+        """),
+        dict(
+            id=uuid4(),
+            uid=uid,
+            action=action,
+            target=str(target),
+            outcome=outcome,
+            reason=reason,
+        ),
     )

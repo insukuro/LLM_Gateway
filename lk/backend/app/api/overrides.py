@@ -1,19 +1,24 @@
 """Индивидуальные права на конкретную модель или чат."""
 
+from uuid import UUID
+
 from fastapi import APIRouter, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
-from app.access import Access
+from app.access import Access, bump_revision
 from app.api.admin import admin, check_target_role, check_target_user
-from app.api.auth import Account
+from app.api.auth import Account, SessionRoute
 from app.api.common import check, identifier
 from app.schemas import (
+    OpaqueId,
     Override,
     OverrideList,
 )
 
-router = APIRouter(prefix="/api/v1/admin", tags=["Исключения прав"])
+router = APIRouter(
+    route_class=SessionRoute, prefix="/api/v1/admin", tags=["Исключения прав"]
+)
 
 
 RESOURCE_PERMISSIONS = {
@@ -52,6 +57,7 @@ def check_rules(
     )
     everyone = db.scalar(text("SELECT id FROM roles WHERE position = 0"))
 
+    checked: set[tuple[str, UUID]] = set()
     for rule in rules:
         subject_id = identifier(rule.subject_id, 422)
         check(set(rule.permissions) <= RESOURCE_PERMISSIONS[scope], 422)
@@ -61,6 +67,11 @@ def check_rules(
             if not access.can(permission, scope, resource):
                 check(is_owner and access.can(permission))
 
+        # В старых и новых правилах часто встречается один и тот же адресат.
+        subject = (rule.subject_type, subject_id)
+        if subject in checked:
+            continue
+        checked.add(subject)
         if rule.subject_type == "user":
             check_target_user(db, access, subject_id)
         elif subject_id == everyone:
@@ -69,7 +80,19 @@ def check_rules(
             check_target_role(db, access, subject_id)
 
 
-def replace_rules(db: Connection, scope: str, resource: str, rules: list[Override]) -> None:
+def rule_rows(rules: OverrideList) -> list[tuple[str, UUID, str, str]]:
+    """Порядок правил и явное inherit не меняют набор записей в базе."""
+    return sorted(
+        (rule.subject_type, identifier(rule.subject_id, 422), key, effect)
+        for rule in rules.items
+        for key, effect in rule.permissions.items()
+        if effect != "inherit"
+    )
+
+
+def replace_rules(
+    db: Connection, scope: str, resource: str, rows: list[tuple[str, UUID, str, str]]
+) -> None:
     db.execute(
         text("""
             DELETE FROM resource_overrides
@@ -77,30 +100,27 @@ def replace_rules(db: Connection, scope: str, resource: str, rules: list[Overrid
         """),
         {"scope": scope, "resource": resource},
     )
-    insert_rule = text("""
-        INSERT INTO resource_overrides (
-            scope_type, scope_id, subject_type, subject_id, permission_key, effect
+    if rows:
+        db.execute(
+            text("""
+                INSERT INTO resource_overrides (
+                    scope_type, scope_id, subject_type, subject_id, permission_key, effect
+                )
+                VALUES (:scope, :resource, :kind, :subject_id, :permission, :effect)
+            """),
+            [
+                dict(
+                    scope=scope,
+                    resource=resource,
+                    kind=kind,
+                    subject_id=subject,
+                    permission=key,
+                    effect=effect,
+                )
+                for kind, subject, key, effect in rows
+            ],
         )
-        VALUES (:scope, :resource, :kind, :subject_id, :permission, :effect)
-    """)
-
-    # Отсутствие записи означает наследование прав.
-    for rule in rules:
-        for permission, effect in rule.permissions.items():
-            if effect == "inherit":
-                continue
-
-            db.execute(
-                insert_rule,
-                {
-                    "scope": scope,
-                    "resource": resource,
-                    "kind": rule.subject_type,
-                    "subject_id": identifier(rule.subject_id),
-                    "permission": permission,
-                    "effect": effect,
-                },
-            )
+    bump_revision(db)
 
 
 def overrides(
@@ -111,11 +131,12 @@ def overrides(
     body: OverrideList | None = None,
 ) -> OverrideList:
     chat_id = identifier(resource) if scope == "chat" else None
-    with admin(request, user, "overrides.manage", chat_id) as (db, access):
+    check(chr(0) not in resource, 422)
+    with admin(request, user, "overrides.manage", chat_id or resource) as (db, access):
         if chat_id is not None:
             resource = str(chat_id)
             exists = db.scalar(
-                text("SELECT 1 FROM chats WHERE id = :id AND deleted_at IS NULL"),
+                text("SELECT 1 FROM active_chats WHERE id = :id"),
                 {"id": chat_id},
             )
             check(exists, 404)
@@ -126,7 +147,11 @@ def overrides(
 
         # Снятие запрета тоже открывает доступ. Проверяем старые и новые правила вместе.
         check_rules(db, access, scope, resource, current.items + body.items)
-        replace_rules(db, scope, resource, body.items)
+        rows = rule_rows(body)
+        if rows == rule_rows(current):
+            return current
+
+        replace_rules(db, scope, resource, rows)
         return read_rules(db, scope, resource)
 
 
@@ -143,12 +168,12 @@ def set_chat_rules(
 
 
 @router.get("/models/{model_id}/overrides")
-def model_rules(request: Request, user: Account, model_id: str) -> OverrideList:
+def model_rules(request: Request, user: Account, model_id: OpaqueId) -> OverrideList:
     return overrides(request, user, "model", model_id)
 
 
 @router.put("/models/{model_id}/overrides")
 def set_model_rules(
-    request: Request, user: Account, model_id: str, body: OverrideList
+    request: Request, user: Account, model_id: OpaqueId, body: OverrideList
 ) -> OverrideList:
     return overrides(request, user, "model", model_id, body)

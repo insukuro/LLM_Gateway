@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 import pytest
+from app import router_stub
 from app.router_stub import create_stub
 from app.schemas import Done, ModelCatalog, Pending
 from fastapi.testclient import TestClient
@@ -9,6 +10,9 @@ from fastapi.testclient import TestClient
 def test_router(monkeypatch: pytest.MonkeyPatch) -> None:
     token = str(uuid4())
     monkeypatch.setenv("ROUTER_TOKEN", token)
+    monkeypatch.delenv("EVENTS_REDIS_URL", raising=False)
+    clock = 0
+    monkeypatch.setattr(router_stub, "time", lambda: clock)
     with TestClient(
         create_stub(), headers={"Authorization": "Bearer " + token, "X-Actor-Id": "demo"}
     ) as c:
@@ -31,3 +35,6 @@ def test_router(monkeypatch: pytest.MonkeyPatch) -> None:
         assert c.post(path, json={**body, "text": "Другое"}).status_code == 409
         assert c.get(path + "/" + rid, headers={"X-Actor-Id": "other"}).status_code == 404
         assert Done.model_validate(c.get(path + "/" + rid).json()).request_id == rid
+        clock = 600
+        assert c.get(path + "/" + rid).status_code == 410
+        assert c.post(path, json=body).status_code == 410

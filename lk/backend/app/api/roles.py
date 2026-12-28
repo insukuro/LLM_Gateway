@@ -7,9 +7,9 @@ from fastapi import APIRouter, Header, Request, Response
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
-from app.access import Access, revision
+from app.access import Access, bump_revision
 from app.api.admin import ROLES, admin, check_target_role
-from app.api.auth import Account
+from app.api.auth import Account, SessionRoute
 from app.api.common import Page, Pager, check, identifier
 from app.schemas import (
     Permission,
@@ -18,7 +18,7 @@ from app.schemas import (
     RoleWrite,
 )
 
-router = APIRouter(prefix="/api/v1/admin", tags=["Роли"])
+router = APIRouter(route_class=SessionRoute, prefix="/api/v1/admin", tags=["Роли"])
 
 
 def role(row: RowMapping) -> Role:
@@ -36,22 +36,39 @@ def permissions(request: Request, user: Account) -> PermissionCatalog:
         return PermissionCatalog(permissions=list(get_args(Permission)))
 
 
+def role_etag(db: Connection) -> str:
+    # authorize уже удерживает блокировку строки версий до конца транзакции.
+    version = db.scalar(text("SELECT roles_version FROM rbac_revision"))
+    return f'"{version}"'
+
+
 @router.get("/roles")
 def roles(request: Request, user: Account, response: Response, paging: Pager) -> Page[Role]:
     with admin(request, user, "roles.read") as (db, access):
-        response.headers["ETag"] = f'"{revision(db)}"'
-        rows = db.execute(text(ROLES + " ORDER BY position")).mappings()
+        response.headers["ETag"] = role_etag(db)
+        query = text(ROLES + " ORDER BY position LIMIT :limit OFFSET :offset")
+        rows = db.execute(query, paging.params(access.user_id)).mappings()
         return paging.page(access.user_id, [role(row) for row in rows])
 
 
-def validate_role(access: Access, body: RoleWrite) -> None:
+def validate_role(access: Access, role_id: UUID, body: RoleWrite) -> Role:
     check(body.position < access.highest_position)
     check(body.position > 0, 422)
     check(body.name.strip() and "\0" not in body.name, 422)
 
+    # В базе наследование означает отсутствие явного права.
+    permissions = {}
     for permission, effect in body.permissions.items():
         if effect != "inherit":
             check(access.can(permission))
+            permissions[permission] = effect
+
+    return Role(
+        role_id=str(role_id),
+        name=body.name,
+        position=body.position,
+        permissions=permissions,
+    )
 
 
 def move_role(db: Connection, role_id: UUID, old: int, new: int) -> None:
@@ -76,29 +93,26 @@ def move_role(db: Connection, role_id: UUID, old: int, new: int) -> None:
     )
 
 
-def save_permissions(db: Connection, role_id: UUID, body: RoleWrite) -> Role:
-    for permission, effect in body.permissions.items():
-        if effect == "inherit":
-            continue
-
+def save_permissions(db: Connection, value: Role) -> None:
+    if value.permissions:
         db.execute(
             text("""
                 INSERT INTO role_permissions (role_id, permission_key, effect)
                 VALUES (:id, :permission, :effect)
             """),
-            {"id": role_id, "permission": permission, "effect": effect},
+            [
+                {"id": value.role_id, "permission": key, "effect": effect}
+                for key, effect in value.permissions.items()
+            ],
         )
-
-    query = text(ROLES + " WHERE r.id = :id")
-    row = db.execute(query, {"id": role_id}).mappings().one()
-    return role(row)
+    bump_revision(db, roles_changed=True)
 
 
 @router.post("/roles", status_code=201)
 def create_role(request: Request, user: Account, body: RoleWrite) -> Role:
     role_uuid = uuid4()
     with admin(request, user, "roles.manage", role_uuid) as (db, access):
-        validate_role(access, body)
+        updated = validate_role(access, role_uuid, body)
         db.execute(
             text("""
                 INSERT INTO roles (id, name, position, protected)
@@ -106,7 +120,8 @@ def create_role(request: Request, user: Account, body: RoleWrite) -> Role:
             """),
             {"id": role_uuid, "name": body.name, "position": body.position},
         )
-        return save_permissions(db, role_uuid, body)
+        save_permissions(db, updated)
+        return updated
 
 
 @router.put("/roles/{role_id}")
@@ -120,9 +135,12 @@ def edit_role(
     role_uuid = identifier(role_id)
     with admin(request, user, "roles.manage", role_uuid) as (db, access):
         # Не перезаписываем изменения, сделанные после загрузки списка ролей.
-        check(if_match == f'"{revision(db)}"', 412)
-        validate_role(access, body)
+        check(if_match == role_etag(db), 412)
+        updated = validate_role(access, role_uuid, body)
         current = check_target_role(db, access, role_uuid)
+        if role(current) == updated:
+            return updated
+
         move_role(db, role_uuid, current["position"], body.position)
 
         db.execute(
@@ -136,7 +154,8 @@ def edit_role(
         db.execute(
             text("DELETE FROM role_permissions WHERE role_id = :id"), {"id": role_uuid}
         )
-        return save_permissions(db, role_uuid, body)
+        save_permissions(db, updated)
+        return updated
 
 
 @router.delete("/roles/{role_id}", status_code=204)
@@ -162,3 +181,4 @@ def delete_role(request: Request, user: Account, role_id: str) -> None:
             text("DELETE FROM role_permissions WHERE role_id = :id"), dict(id=role_uuid)
         )
         db.execute(text("DELETE FROM roles WHERE id = :id"), dict(id=role_uuid))
+        bump_revision(db, roles_changed=True)

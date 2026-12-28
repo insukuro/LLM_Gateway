@@ -13,13 +13,13 @@ def previous_request(db: Connection, request_id: str) -> RowMapping | None:
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:id, 0))"), {"id": request_id}
     )
-    return (
-        db.execute(
-            text("SELECT * FROM requests WHERE request_id = :id"), {"id": request_id}
-        )
-        .mappings()
-        .one_or_none()
-    )
+    # Повтору команды не нужен снимок с историей и текстом документов.
+    query = text("""
+        SELECT request_id, user_id, chat_id, delivery_state, result,
+               payload_hmac_version, client_payload_hmac
+        FROM requests WHERE request_id = :id
+    """)
+    return db.execute(query, {"id": request_id}).mappings().one_or_none()
 
 
 def charge_demo(db: Connection, user_id: UUID, characters: int) -> bool:
@@ -44,6 +44,7 @@ def save_request(
     chat_id: UUID,
     user_id: UUID,
     fingerprint: str,
+    version: int,
     server_id: UUID,
     snapshot: str,
     attachments: list[dict[str, str]],
@@ -51,16 +52,17 @@ def save_request(
     db.execute(
         text("""
             INSERT INTO requests (
-                request_id, chat_id, user_id, client_payload_hmac,
+                request_id, chat_id, user_id, client_payload_hmac, payload_hmac_version,
                 router_request_id, snapshot
             )
-            VALUES (:id, :chat, :owner, :mac, :server, CAST(:snapshot AS jsonb))
+            VALUES (:id, :chat, :owner, :mac, :version, :server, CAST(:snapshot AS jsonb))
         """),
         dict(
             id=request_id,
             chat=chat_id,
             owner=user_id,
             mac=fingerprint,
+            version=version,
             server=server_id,
             snapshot=snapshot,
         ),

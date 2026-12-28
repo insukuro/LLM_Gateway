@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas import NonEmptyStr
+
 Count = Annotated[int, Field(ge=0, le=2**63 - 1)]
 
 
@@ -53,20 +55,19 @@ class FinishedPayload(StrictEvent):
     def validate_outcome(self) -> Self:
         if self.status == "done" and self.provider_outcome != "accepted":
             raise ValueError("Модель не приняла запрос")
-        if self.status == "blocked":
-            if (
-                self.provider_outcome != "not_sent"
-                or self.usage.input_tokens is not None
-                or self.usage.output_tokens is not None
-            ):
-                raise ValueError("Заблокированный запрос не расходует токены")
+        if self.status == "blocked" and (
+            self.provider_outcome != "not_sent"
+            or self.usage.input_tokens is not None
+            or self.usage.output_tokens is not None
+        ):
+            raise ValueError("Заблокированный запрос не расходует токены")
         return self
 
 
 class IncidentPayload(StrictEvent):
     verdict: Literal["mask", "block"]
     entity_counts: dict[str, Count]
-    policy_ids: list[str]
+    policy_ids: list[NonEmptyStr]
     blocked_entity_types: list[str]
 
 

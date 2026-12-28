@@ -1,6 +1,7 @@
 """Приём файлов и управление доступом. Документы разбирает только контейнер OCR."""
 
 import codecs
+from contextlib import suppress
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -10,12 +11,15 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api.auth import Account
+from app import deletions
+from app.api.auth import Account, SessionRoute
 from app.api.chats import require_owned_chat
 from app.api.common import authorize, check, identifier
 from app.schemas import Attachment, ErrorBody
 
-router = APIRouter(prefix="/api/v1/chats/{chat_id}/attachments", tags=["Файлы"])
+router = APIRouter(
+    route_class=SessionRoute, prefix="/api/v1/chats/{chat_id}/attachments", tags=["Файлы"]
+)
 MAX_BYTES = 10 * 1024**2
 FORMATS = {
     ".txt": ("text/plain", b""),
@@ -90,7 +94,7 @@ def find_attachment(
     db: Connection, chat_id: UUID, attachment_id: UUID, owner: UUID
 ) -> RowMapping:
     query = text("""
-        SELECT * FROM attachments
+        SELECT id, original_filename, state, error_code, internal_path FROM attachments
         WHERE id = :file AND owner_id = :owner AND chat_id = :chat AND expires_at > now()
     """)
     rows = db.execute(query, {"file": attachment_id, "owner": owner, "chat": chat_id})
@@ -163,11 +167,9 @@ def upload(request: Request, user: Account, chat_id: str, file: UploadFile) -> A
         path.unlink(missing_ok=True)
         raise
 
-    try:
+    # После сбоя Redis координатор заберёт задание из PostgreSQL.
+    with suppress(RedisError):
         cache.lpush("ocr:pending", str(attachment_id))
-    except RedisError:
-        # После сбоя Redis координатор заберёт pending из PostgreSQL.
-        pass
     return Attachment(
         attachment_id=str(attachment_id),
         chat_id=str(chat),
@@ -215,6 +217,7 @@ def delete_file(request: Request, user: Account, chat_id: str, attachment_id: st
         )
         check(not busy, 409)
         db.execute(text("DELETE FROM attachments WHERE id = :id"), dict(id=row["id"]))
+    deletions.flush(request.app.state.engine)
     (Path(request.app.state.settings.upload_dir) / row["internal_path"]).unlink(
         missing_ok=True
     )

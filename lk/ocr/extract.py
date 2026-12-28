@@ -3,8 +3,10 @@
 import csv
 import io
 import os
+import posixpath
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
 from zipfile import ZipFile
 
 import pypdfium2 as pdfium
@@ -66,10 +68,19 @@ def read_image(source: Path | io.BytesIO, suffix: str) -> str:
 
 def read_pdf(path: Path) -> str:
     parts: list[str] = []
-    with pdfium.PdfDocument(path) as document:
+    # PDFium может восстановить обрезанный документ. Частичный текст нам не подходит.
+    raw = path.read_bytes()
+    require(raw.startswith(b"%PDF-") and raw.rstrip().endswith(b"%%EOF"))
+    with pdfium.PdfDocument(raw) as document:
         require(0 < len(document) <= MAX_PAGES)
+        require(pdfium.raw.FPDF_DocumentHasValidCrossReferenceTable(document))
+        require(pdfium.raw.FPDF_GetSecurityHandlerRevision(document) == -1)
+        require(pdfium.raw.FPDFDoc_GetAttachmentCount(document) == 0)
+        require(pdfium.raw.FPDFDoc_GetJavaScriptActionCount(document) == 0)
+        require(pdfium.raw.FPDF_GetFormType(document) == 0)
         for page in document:
             layer = page.get_textpage().get_text_bounded().strip()
+            require("\ufffd" not in layer)
             images = list(page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]))
             for image in images:
                 width, height = image.get_px_size()
@@ -100,22 +111,76 @@ DOCX_TEXT_PARTS = (
 
 
 def validate_archive(archive: ZipFile) -> None:
-    names = archive.namelist()
-    require("word/document.xml" in names and "[Content_Types].xml" in names)
-    require(len(names) == len(set(names)))
+    entries = archive.infolist()
+    require(sum(entry.file_size for entry in entries) <= MAX_UNPACKED)
+    names = {entry.filename.casefold() for entry in entries}
+    require(len(names) == len(entries))
+    for entry in entries:
+        name = entry.filename.casefold()
+        require(not entry.flag_bits & 1)
+        require(not name.startswith(("/", "word/embeddings/", "word/activex/")))
+        require("\\" not in name and ".." not in name.split("/"))
+        require(not name.endswith(".bin"))
+    # Проверяем CRC даже у частей, из которых не извлекаем текст.
+    require(archive.testzip() is None)
+    require(
+        {"word/document.xml", "[Content_Types].xml", "_rels/.rels"}
+        <= set(archive.namelist())
+    )
+    types = ElementTree.fromstring(archive.read("[Content_Types].xml"))
+    main_type = (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+    )
+    main = []
+    for node in types:
+        mime = node.get("ContentType", "").lower()
+        require("macroenabled" not in mime and "vba" not in mime)
+        if node.get("PartName") == "/word/document.xml":
+            main.append(mime)
+    require(main == [main_type])
 
-    # Ограничиваем объём распакованных данных до первого чтения содержимого.
-    require(sum(entry.file_size for entry in archive.infolist()) <= MAX_UNPACKED)
-    require(b"macroenabled" not in archive.read("[Content_Types].xml").lower())
 
-    for name in names:
-        require(not name.lower().endswith(".bin"))
-        require(not name.startswith("word/embeddings/"))
+def relationships(archive: ZipFile, name: str) -> set[str]:
+    """Рисунок должен ссылаться на существующий файл внутри того же DOCX."""
+    directory, filename = posixpath.split(name)
+    rels = posixpath.join(directory, "_rels", filename + ".rels")
+    if rels not in archive.namelist():
+        require(bool(name))
+        return set()
+
+    images = set()
+    ids = set()
+    main = False
+    for node in ElementTree.fromstring(archive.read(rels)):
+        identity = node.get("Id")
+        require(identity and identity not in ids)
+        ids.add(identity)
+        kind = node.get("Type", "").split("/")[-1]
+        if node.get("TargetMode") == "External":
+            # Видимый текст гиперссылки читаем из XML, сам адрес не открываем.
+            require(kind == "hyperlink")
+            continue
+        target = unquote(node.get("Target", ""))
+        path = posixpath.normpath(posixpath.join(directory, target)).lstrip("/")
+        if kind == "officeDocument":
+            main = path == "word/document.xml"
+        if kind == "image":
+            require(path.startswith("word/media/") and path in archive.namelist())
+            images.add(identity)
+        require(kind not in {"oleObject", "package", "vbaProject", "aFChunk"})
+    if not name:
+        require(main)
+    return images
 
 
-def read_text_part(xml: bytes, parts: list[str], page_breaks: int) -> int:
+def read_text_part(
+    xml: bytes, parts: list[str], page_breaks: int, images: set[str], *, main: bool
+) -> int:
     """Считаем явные разрывы страниц во всех частях документа вместе."""
-    for node in ElementTree.fromstring(xml).iter():
+    root = ElementTree.fromstring(xml)
+    if main:
+        require(root.tag.endswith("}document") and root.find("{*}body") is not None)
+    for node in root.iter():
         tag = node.tag.split("}")[-1]
         require(tag not in {"object", "altChunk", "oleObject", "chart", "relIds"})
 
@@ -129,9 +194,10 @@ def read_text_part(xml: bytes, parts: list[str], page_breaks: int) -> int:
             parts.append(node.text)
         elif tag in {"p", "br", "tab"}:
             parts.append("\n")
-        elif tag == "blip":
-            # Внешние картинки недоступны изолированному обработчику.
-            require(not any(key.endswith("}link") for key in node.attrib))
+        elif tag in {"blip", "imagedata"}:
+            attrs = {key.split("}")[-1]: value for key, value in node.attrib.items()}
+            require("link" not in attrs)
+            require(attrs.get("embed" if tag == "blip" else "id") in images)
 
     return page_breaks
 
@@ -142,9 +208,16 @@ def read_docx(path: Path) -> str:
 
     with ZipFile(path) as archive:
         validate_archive(archive)
+        relationships(archive, "")
         for name in archive.namelist():
-            if name.startswith(DOCX_TEXT_PARTS):
-                page_breaks = read_text_part(archive.read(name), parts, page_breaks)
+            if name.startswith(DOCX_TEXT_PARTS) and name.endswith(".xml"):
+                page_breaks = read_text_part(
+                    archive.read(name),
+                    parts,
+                    page_breaks,
+                    relationships(archive, name),
+                    main=name == "word/document.xml",
+                )
             elif name.startswith("word/media/") and not name.endswith("/"):
                 image = io.BytesIO(archive.read(name))
                 text = read_image(image, Path(name).suffix.lower())

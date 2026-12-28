@@ -1,0 +1,42 @@
+# Для Docker с cgroup v2 и драйвером cgroupfs. У каждого стенда своя группа.
+x-budget: &budget
+  cgroup_parent: /lk-budget-${COMPOSE_PROJECT_NAME}
+
+# Базы, заглушка и OCR запускаются первыми. Остальные сервисы зависят от них.
+x-first: &first
+  <<: *budget
+  depends_on:
+    limits: {condition: service_completed_successfully}
+
+services:
+  limits:
+    <<: *budget
+    image: redis:7-alpine
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Только каталог группы текущего проекта, только на время настройки.
+    volumes:
+      - /sys/fs/cgroup/lk-budget-${COMPOSE_PROJECT_NAME}:/budget
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cd /budget
+        test -f cpu.max && test -f memory.max || exit 1
+        echo '400000 100000' > cpu.max
+        echo 6442450944 > memory.max
+        echo 0 > memory.swap.max
+
+  db: *first
+  cache: *first
+  events-redis: *first
+  router-stub: *first
+  ocr: *first
+  manage: *first
+  api: *budget
+  worker: *budget
+  coordinator: *budget
+  retention: *budget
+  events-init: *budget
+  events: *budget

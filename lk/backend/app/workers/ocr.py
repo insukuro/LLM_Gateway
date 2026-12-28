@@ -4,11 +4,13 @@ import os
 import shutil
 import time
 from pathlib import Path
+from time import monotonic
 
 from redis import Redis
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, RowMapping
 
+from app.safe_log import log, run_worker
 from app.settings import FileSettings
 
 JOBS = Path("/jobs")
@@ -21,6 +23,7 @@ def claim(engine: Engine, preferred: str | None) -> RowMapping | None:
         WITH candidate AS (
             SELECT id FROM attachments
             WHERE state = 'pending' AND lease_until <= now() AND expires_at > now()
+              AND chat_id IN (SELECT id FROM active_chats)
             ORDER BY (id::text = :preferred) DESC, lease_until
             LIMIT 1 FOR UPDATE SKIP LOCKED
         )
@@ -35,12 +38,13 @@ def claim(engine: Engine, preferred: str | None) -> RowMapping | None:
         return rows.mappings().one_or_none()
 
 
-def read_result(result: Path) -> str:
+def read_result(result: Path) -> str | None:
     """Ждём ответ изолированного контейнера в пределах срока аренды."""
     deadline = time.monotonic() + 67
     while not result.exists():
         if time.monotonic() >= deadline:
-            return ""
+            # Нет ответа от обработчика. После истечения аренды задание заберут снова.
+            return None
         time.sleep(0.2)
 
     # Не следуем ссылкам из каталога, доступного парсеру документов.
@@ -51,6 +55,7 @@ def read_result(result: Path) -> str:
 
 
 def recognize(engine: Engine, job: RowMapping, uploads: Path) -> None:
+    started = monotonic()
     source = uploads / job["internal_path"]
     prefix = f"{job['id'].hex}-{job['generation']}"
     ticket = JOBS / (prefix + ".ticket")
@@ -61,6 +66,9 @@ def recognize(engine: Engine, job: RowMapping, uploads: Path) -> None:
         ticket.with_suffix(".new").write_text(source.suffix)
         ticket.with_suffix(".new").replace(ticket)
         content = read_result(result)
+        if content is None:
+            log("ocr", started=started, code="RETRY")
+            return
 
     except (OSError, UnicodeError):
         content = ""
@@ -75,6 +83,7 @@ def recognize(engine: Engine, job: RowMapping, uploads: Path) -> None:
                 UPDATE attachments
                 SET state = :state, extracted_text = :content, error_code = :error
                 WHERE id = :id AND generation = :generation AND state = 'pending'
+                  AND expires_at > now() AND chat_id IN (SELECT id FROM active_chats)
             """),
             dict(
                 state="ready" if content else "failed",
@@ -85,6 +94,7 @@ def recognize(engine: Engine, job: RowMapping, uploads: Path) -> None:
             ),
         )
     if changed.rowcount:
+        log("ocr", started=started, code=None if content else "EXTRACTION_FAILED")
         source.unlink(missing_ok=True)
 
 
@@ -130,4 +140,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_worker(main)

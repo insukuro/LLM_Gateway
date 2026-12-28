@@ -3,15 +3,15 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated, get_args
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.exc import IntegrityError
 
-from app.access import Access
-from app.api.auth import Account
+from app.access import Access, audit
+from app.api.auth import Account, SessionRoute
 from app.api.chats import message_page
 from app.api.common import Page, Pager, authorize, check, identifier
 from app.schemas import (
@@ -20,39 +20,18 @@ from app.schemas import (
     Permission,
 )
 
-router = APIRouter(prefix="/api/v1/admin", tags=["Администрирование"])
-
-
-def audit(
-    db: Connection,
-    uid: UUID,
-    action: str,
-    target: UUID,
-    outcome: str,
-    reason: str | None = None,
-) -> None:
-    db.execute(
-        text("""
-            INSERT INTO audit_log (id, actor_id, action, target_id, outcome, reason_code)
-            VALUES (:id, :uid, :action, :target, :outcome, :reason)
-        """),
-        dict(
-            id=uuid4(),
-            uid=uid,
-            action=action,
-            target=target,
-            outcome=outcome,
-            reason=reason,
-        ),
-    )
+router = APIRouter(
+    route_class=SessionRoute, prefix="/api/v1/admin", tags=["Администрирование"]
+)
 
 
 @contextmanager
 def admin(
-    request: Request, user: RowMapping, permission: str, target: UUID | None = None
+    request: Request, user: RowMapping, permission: str, target: UUID | str | None = None
 ) -> Iterator[tuple[Connection, Access]]:
     """Изменения и успешный аудит фиксируются вместе. Отказ записываем после отката."""
     uid = user["id"]
+    request.state.audit_target = target
     write = request.method != "GET"
     action = request.scope["endpoint"].__name__
     try:
@@ -68,15 +47,36 @@ def admin(
 
             yield db, rights
 
-            if write:
-                db.execute(text("UPDATE rbac_revision SET version = version + 1"))
             audit(db, uid, action, target or uid, "allowed")
-    except (HTTPException, IntegrityError) as exc:
-        with request.app.state.engine.begin() as db:
-            audit(db, uid, action, target or uid, "denied")
-        if isinstance(exc, IntegrityError):
-            raise HTTPException(422) from None
-        raise
+    except IntegrityError:
+        raise HTTPException(422) from None
+
+
+def record_denial(request: Request) -> None:
+    """После отката записываем и те отказы, которые возникли до вызова admin()."""
+    actor = request.state.user["id"]
+    params = request.path_params
+    target = getattr(request.state, "audit_target", None)
+    if target is None and params:
+        if "model_id" in params:
+            model = params["model_id"]
+            target = model if len(model) <= 128 and chr(0) not in model else "invalid"
+        else:
+            try:
+                target = UUID(next(iter(params.values())))
+            except ValueError:
+                target = "invalid"
+    action = request.scope["endpoint"].__name__
+    reason = request.headers.get("x-audit-reason")
+    with request.app.state.audit_engine.begin() as db:
+        audit(
+            db,
+            actor,
+            action,
+            target or actor,
+            "denied",
+            reason if action == "read_history" and reason in AUDIT_REASONS else None,
+        )
 
 
 ROLES = """
@@ -89,7 +89,7 @@ ROLES = """
 """
 
 
-def check_target_user(db: Connection, access: Access, target: UUID) -> None:
+def check_target_user(db: Connection, access: Access, target: UUID) -> Access:
     """Запрещаем управлять собой и пользователями с более широкими правами."""
     position = db.scalar(
         text("""
@@ -112,6 +112,7 @@ def check_target_user(db: Connection, access: Access, target: UUID) -> None:
     for scope, resource, permission in other.overrides:
         if other.can(permission, scope, resource):
             check(access.can(permission, scope, resource))
+    return other
 
 
 def check_target_role(db: Connection, access: Access, role_uuid: UUID) -> RowMapping:
@@ -137,7 +138,7 @@ def audit_entries(request: Request, user: Account, paging: Pager) -> Page[AuditE
         if paging.cursor is not None:
             params["last"] = identifier(paging.position(access.user_id), 422)
             boundary = """
-                WHERE (occurred_at, id) < (
+                AND (occurred_at, id) < (
                     SELECT occurred_at, id FROM audit_log WHERE id = :last
                 )
             """
@@ -147,6 +148,7 @@ def audit_entries(request: Request, user: Account, paging: Pager) -> Page[AuditE
                 SELECT id::text AS audit_id, actor_id::text, action,
                        target_id::text, outcome, occurred_at
                 FROM audit_log
+                WHERE occurred_at > current_timestamp - interval '90 days'
                 {boundary}
                 ORDER BY occurred_at DESC, id DESC
                 LIMIT :limit
@@ -173,26 +175,22 @@ def read_history(
 ) -> Page[ChatMessage]:
     """Журнал должен подтвердить запись до первого SELECT из messages."""
     target = identifier(chat_id)
-    reason = x_audit_reason if x_audit_reason in AUDIT_REASONS else None
-    engine = request.app.state.engine
-    with engine.begin() as db:
-        access = authorize(db, user, request)
-        permitted = access.can("admin.access") and access.can("chat.read_any")
-        outcome = "allowed" if permitted and reason else "denied"
-        audit(db, access.user_id, "read_history", target, outcome, reason)
-
-    check(permitted)
-    check(reason, 422)
-
-    # После фиксации аудита проверяем права повторно в новой транзакции.
-    with engine.begin() as db:
+    with request.app.state.engine.begin() as db:
         access = authorize(db, user, request)
         check(access.can("admin.access") and access.can("chat.read_any"))
-        check(
-            db.scalar(
-                text("SELECT 1 FROM chats WHERE id = :id AND deleted_at IS NULL FOR SHARE"),
-                dict(id=target),
-            ),
-            404,
+        check(len(request.headers.getlist("x-audit-reason")) == 1, 422)
+        check(x_audit_reason in AUDIT_REASONS, 422)
+        paging.offset(access.user_id)
+        exists = db.scalar(
+            text("SELECT 1 FROM active_chats WHERE id = :id FOR SHARE"),
+            dict(id=target),
         )
+        check(exists, 404)
+
+        # Удерживаем блокировки прав и чата до чтения. Аудит фиксируем независимо,
+        # чтобы между записью и чтением нельзя было удалить чат или отозвать доступ.
+        with request.app.state.audit_engine.begin() as journal:
+            audit(
+                journal, access.user_id, "read_history", target, "allowed", x_audit_reason
+            )
         return message_page(db, target, access.user_id, paging)

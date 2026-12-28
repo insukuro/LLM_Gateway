@@ -7,8 +7,9 @@ from fastapi import APIRouter, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.access import Access
-from app.api.auth import Account
+from app import deletions
+from app.access import Access, bump_revision
+from app.api.auth import Account, SessionRoute
 from app.api.common import Page, Pager, Paging, authorize, check, identifier
 from app.schemas import (
     Chat,
@@ -16,13 +17,13 @@ from app.schemas import (
     ChatWrite,
 )
 
-router = APIRouter(prefix="/api/v1", tags=["Чаты"])
+router = APIRouter(route_class=SessionRoute, prefix="/api/v1", tags=["Чаты"])
 
 
 CHAT = """
     SELECT id::text AS chat_id, title, created_at
-    FROM chats
-    WHERE owner_id = :uid AND deleted_at IS NULL
+    FROM active_chats
+    WHERE owner_id = :uid
 """
 
 
@@ -66,16 +67,24 @@ def create(body: ChatWrite, user: Account, request: Request) -> Chat:
 def chats(user: Account, request: Request, paging: Pager) -> Page[Chat]:
     with request.app.state.engine.begin() as db:
         access = authorize(db, user, request)
+        # Ограничиваем выборку до LIMIT, иначе скрытые чаты займут места на странице.
+        readable = access.can("chat.read_own")
+        exceptions = access.chat_read_exceptions(readable)
+        visibility = "id <> ALL(:exceptions)" if readable else "id = ANY(:exceptions)"
+        query = text(f"""
+            {CHAT} AND {visibility}
+            ORDER BY updated_at DESC, id
+            LIMIT :limit OFFSET :offset
+        """)
         rows = db.execute(
-            text(CHAT + " ORDER BY updated_at DESC, id"), dict(uid=access.user_id)
+            query,
+            dict(
+                uid=access.user_id, exceptions=exceptions, **paging.params(access.user_id)
+            ),
         )
-        # Фильтруем до разбиения на страницы, иначе запреты оставят пустые страницы.
-        visible_chats = [
-            Chat.model_validate(row)
-            for row in rows.mappings()
-            if access.can("chat.read_own", "chat", row["chat_id"])
-        ]
-        return paging.page(access.user_id, visible_chats)
+        return paging.page(
+            access.user_id, [Chat.model_validate(row) for row in rows.mappings()]
+        )
 
 
 @router.get("/chats/{chat_id}")
@@ -141,8 +150,9 @@ def delete_chat(user: Account, request: Request, chat_id: str) -> None:
             dict(id=str(chat_uuid)),
         )
         if changed.rowcount:
-            db.execute(text("UPDATE rbac_revision SET version = version + 1"))
+            bump_revision(db)
 
+    deletions.flush(request.app.state.engine)
     # После отката транзакции файлы должны остаться доступными.
     for original in originals:
         (Path(request.app.state.settings.upload_dir) / original).unlink(missing_ok=True)
@@ -168,12 +178,11 @@ def message_page(
             FROM messages
             WHERE chat_id = :id
             ORDER BY seq
-            LIMIT :n OFFSET :off
+            LIMIT :limit OFFSET :offset
         """),
-        dict(id=chat_id, n=paging.limit + 1, off=paging.offset(viewer_id)),
+        dict(id=chat_id, **paging.params(viewer_id)),
     )
     return paging.page(
         viewer_id,
         [ChatMessage.model_validate(r) for r in rows.mappings()],
-        already_paged=True,
     )

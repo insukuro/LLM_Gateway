@@ -6,10 +6,10 @@ from fastapi import APIRouter, Request
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.access import Access
+from app.access import Access, bump_revision
 from app.accounts import acceptable, hasher, normalize
 from app.api.admin import admin, check_target_role, check_target_user
-from app.api.auth import Account, public_user
+from app.api.auth import Account, SessionRoute, public_user
 from app.api.common import Page, Pager, check, identifier
 from app.schemas import (
     PasswordReset,
@@ -18,7 +18,7 @@ from app.schemas import (
     UserUpdate,
 )
 
-router = APIRouter(prefix="/api/v1/admin", tags=["Пользователи"])
+router = APIRouter(route_class=SessionRoute, prefix="/api/v1/admin", tags=["Пользователи"])
 
 
 USERS = """
@@ -37,12 +37,18 @@ def single_user(db: Connection, user_id: UUID) -> User:
 
 
 def assign_roles(
-    db: Connection, access: Access, user_id: UUID, role_ids: list[str]
+    db: Connection,
+    access: Access,
+    user_id: UUID,
+    role_ids: list[str],
+    current_roles: set[UUID] | None = None,
 ) -> None:
     # Базовая роль обязательна, даже если клиент прислал пустой список.
     everyone = db.execute(text("SELECT id FROM roles WHERE position = 0")).scalar_one()
     roles = {identifier(role_id, 422) for role_id in role_ids}
     roles.add(everyone)
+    if roles == current_roles:
+        return
 
     # Проверяем права на отдельные ресурсы до замены существующих ролей.
     overrides = text("""
@@ -55,7 +61,10 @@ def assign_roles(
         for scope, resource, permission in db.execute(overrides, {"role_id": role_id}):
             check(access.can(permission, scope, resource))
 
-    db.execute(text("DELETE FROM user_roles WHERE user_id = :id"), {"id": user_id})
+    # У новой учётной записи ещё нет кэша прав и прежних назначений.
+    if current_roles is not None:
+        db.execute(text("DELETE FROM user_roles WHERE user_id = :id"), {"id": user_id})
+        bump_revision(db)
     db.execute(
         text("INSERT INTO user_roles (user_id, role_id) VALUES (:user_id, :role_id)"),
         [{"user_id": user_id, "role_id": role_id} for role_id in roles],
@@ -66,13 +75,12 @@ def assign_roles(
 def users(request: Request, user: Account, paging: Pager) -> Page[User]:
     with admin(request, user, "users.read") as (db, access):
         rows = db.execute(
-            text(USERS + " ORDER BY username LIMIT :n OFFSET :off"),
-            dict(n=paging.limit + 1, off=paging.offset(access.user_id)),
+            text(USERS + " ORDER BY username LIMIT :limit OFFSET :offset"),
+            paging.params(access.user_id),
         )
         return paging.page(
             access.user_id,
             [public_user(row) for row in rows.mappings()],
-            already_paged=True,
         )
 
 
@@ -96,10 +104,10 @@ def create_user(request: Request, user: Account, body: UserCreate) -> User:
 def update_user(request: Request, user: Account, user_id: str, body: UserUpdate) -> User:
     uid = identifier(user_id)
     with admin(request, user, "users.manage", uid) as (db, access):
-        check_target_user(db, access, uid)
+        target = check_target_user(db, access, uid)
 
         if body.role_ids is not None:
-            assign_roles(db, access, uid, body.role_ids)
+            assign_roles(db, access, uid, body.role_ids, target.role_ids)
 
         # При изменении статуса отзываем все ранее выданные сессии.
         if body.active is not None:

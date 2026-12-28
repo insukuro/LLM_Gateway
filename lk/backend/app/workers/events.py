@@ -3,6 +3,7 @@
 import json
 import socket
 import time
+from time import monotonic
 from typing import Any
 
 from pydantic import ValidationError
@@ -11,13 +12,15 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.event_schemas import Event, Finished, parse_event
+from app.safe_log import log, run_worker
 from app.settings import EventSettings
 
 STREAM = "gateway:events:v2"
 GROUP = "lk-events"
 
 
-def save(db: Connection, event: Event, request_id: str) -> None:
+def save(db: Connection, event: Event, request_id: str) -> bool:
+    """Повтор того же event_id допустим. Второй итог с другим ID нарушает контракт."""
     inserted = db.scalar(
         text("""
             INSERT INTO event_inbox (event_id, event_type) VALUES (:id, :kind)
@@ -26,7 +29,7 @@ def save(db: Connection, event: Event, request_id: str) -> None:
         dict(id=event.event_id, kind=event.event_type),
     )
     if not inserted:
-        return
+        return True
 
     common = dict(
         request=request_id,
@@ -36,7 +39,7 @@ def save(db: Connection, event: Event, request_id: str) -> None:
     )
     if isinstance(event, Finished):
         finish = event.payload
-        db.execute(
+        recorded = db.execute(
             text("""
                 INSERT INTO usage_records (
                     request_id, user_id, chat_id, model_id, status,
@@ -57,17 +60,20 @@ def save(db: Connection, event: Event, request_id: str) -> None:
                 outcome=finish.provider_outcome,
             ),
         )
-        # Событие подтверждает обработку, но ответ ещё нужно получить отдельно.
+        if not recorded.rowcount:
+            return False
+        # Даже если ответ POST потерян, после события достаточно опрашивать Router.
         db.execute(
             text("""
-                UPDATE requests SET processing_state = :status
+                UPDATE requests SET processing_state = :status,
+                    accepted = true, submit_rejected = false
                 WHERE request_id = :request AND processing_state = 'pending'
             """),
             dict(request=request_id, status=finish.status),
         )
     else:
         incident = event.payload
-        db.execute(
+        recorded = db.execute(
             text("""
                 INSERT INTO incidents (
                     event_id, request_id, user_id, chat_id, verdict,
@@ -88,8 +94,11 @@ def save(db: Connection, event: Event, request_id: str) -> None:
             ),
         )
 
+    return recorded.rowcount == 1
+
 
 def reject_event(db: Connection, stream_id: str, reason: str) -> None:
+    log("events", code=reason)
     # Не сохраняем исходный текст ошибочного события. В нём могут быть личные данные.
     db.execute(
         text("""
@@ -126,13 +135,20 @@ def store(db: Connection, stream_id: str, raw: bytes) -> bool:
         reject_event(db, stream_id, "WRONG_OWNER")
         return True
 
-    save(db, event, row.request_id)
+    # При конфликте откатываем и отметку о приёме, оставляя только запись в DLQ.
+    with db.begin_nested() as attempt:
+        if save(db, event, row.request_id):
+            return True
+        attempt.rollback()
+    reject_event(db, stream_id, "DUPLICATE_RESULT")
     return True
 
 
 def consume(engine: Engine, cache: Redis, stream_id: str, raw: bytes) -> bool:
+    started = monotonic()
     with engine.begin() as db:
         if not store(db, stream_id, raw):
+            log("events", started=started, code="RETRY")
             return False
     # При падении после COMMIT повтор узнаётся по event_id.
     cache.xack(STREAM, GROUP, stream_id)
@@ -144,6 +160,7 @@ def consume(engine: Engine, cache: Redis, stream_id: str, raw: bytes) -> bool:
             """),
             dict(id=stream_id, group=GROUP),
         )
+    log("events", started=started)
     return True
 
 
@@ -183,4 +200,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_worker(main)

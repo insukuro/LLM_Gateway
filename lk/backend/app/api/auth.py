@@ -1,17 +1,52 @@
 """Вход, проверка текущей сессии, смена пароля и выход."""
 
 import secrets
-from typing import Annotated
-from uuid import uuid4
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.dependencies.utils import get_flat_params
+from fastapi.params import Query
+from fastapi.routing import APIRoute
 from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
+from starlette.concurrency import run_in_threadpool
 
 from app import accounts
+from app.access import audit
 from app.schemas import ChangePassword, Login, User
 
-router = APIRouter(prefix="/api/v1", tags=["Вход и сессии"])
+
+class SessionRoute(APIRoute):
+    """FastAPI читает JSON и multipart до зависимостей. Проверяем доступ ещё раньше."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+        # Используем тот же список параметров, что и при сборке схемы OpenAPI.
+        allowed = {
+            field.alias
+            for field in get_flat_params(self.dependant)
+            if isinstance(field.field_info, Query)
+        }
+
+        async def guarded(request: Request) -> Response:
+            if self.endpoint is login:
+                origin(request)
+            else:
+                await run_in_threadpool(authenticate, request)
+            # Все поля в текущем API одиночные. Два значения одного фильтра
+            # неоднозначны, а опечатка в фильтре может расширить выборку.
+            params = request.query_params
+            unknown = params.keys() - allowed
+            repeated = len(params.multi_items()) != len(params)
+            if unknown or repeated:
+                raise HTTPException(422)
+            return await handle(request)
+
+        return guarded
+
+
+router = APIRouter(route_class=SessionRoute, prefix="/api/v1", tags=["Вход и сессии"])
 
 
 def public_user(row: RowMapping) -> User:
@@ -32,6 +67,11 @@ def origin(request: Request) -> None:
 def current(
     request: Request, x_csrf_token: Annotated[str | None, Header()] = None
 ) -> RowMapping:
+    # Header оставляем в схеме OpenAPI. Сессию уже проверил SessionRoute.
+    return request.state.user
+
+
+def authenticate(request: Request) -> None:
     token = request.cookies.get(accounts.COOKIE, "")
     data = accounts.read_session(request.app.state.cache, token) if token else None
     if not data:
@@ -43,10 +83,13 @@ def current(
     if not row or str(row["authz_version"]) != version:
         raise HTTPException(401)
 
+    request.state.user = row
     if request.method not in {"GET", "HEAD"}:
         origin(request)
-        provided = x_csrf_token or ""
-        if not secrets.compare_digest(provided.encode(), csrf.encode()):
+        tokens = request.headers.getlist("x-csrf-token")
+        if len(tokens) != 1 or not secrets.compare_digest(
+            tokens[0].encode(), csrf.encode()
+        ):
             raise HTTPException(403)
 
     # До смены временного пароля оставляем только действия с самой сессией.
@@ -59,7 +102,6 @@ def current(
         raise HTTPException(403)
 
     request.state.csrf = csrf
-    return row
 
 
 Account = Annotated[RowMapping, Depends(current)]
@@ -67,7 +109,6 @@ Account = Annotated[RowMapping, Depends(current)]
 
 @router.post("/auth/login")
 def login(body: Login, request: Request, response: Response) -> User:
-    origin(request)
     name = accounts.normalize(body.username)
     cache = request.app.state.cache
     client_ip = request.client.host if request.client else "unknown"
@@ -141,11 +182,5 @@ def password(
         )
         if updated.rowcount != 1:
             raise HTTPException(401)
-        db.execute(
-            text("""
-                INSERT INTO audit_log (id, actor_id, action, target_id, outcome)
-                VALUES (:id, :uid, 'password_change', :uid, 'allowed')
-            """),
-            dict(id=uuid4(), uid=user["id"]),
-        )
+        audit(db, user["id"], "password_change", user["id"])
     clear(response)

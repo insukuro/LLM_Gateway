@@ -8,11 +8,11 @@ from pydantic import AwareDatetime
 from sqlalchemy import text
 
 from app.api.admin import admin
-from app.api.auth import Account
+from app.api.auth import Account, SessionRoute
 from app.api.common import Page, Pager, check
 from app.schemas import Alert, UsageGroup
 
-router = APIRouter(prefix="/api/v1/admin", tags=["Отчёты"])
+router = APIRouter(route_class=SessionRoute, prefix="/api/v1/admin", tags=["Отчёты"])
 
 
 class Filters:
@@ -25,7 +25,8 @@ class Filters:
     ) -> None:
         check(not start or not end or start < end, 422)
         self.params: dict[str, object] = {}
-        clauses = []
+        # Между запусками фоновой очистки отчёт тоже ограничен 90 днями.
+        clauses = ["occurred_at > current_timestamp - interval '90 days'"]
         for key, value, condition in [
             ("user_id", user_id, "user_id=:user_id"),
             ("chat_id", chat_id, "chat_id=:chat_id"),
@@ -35,7 +36,7 @@ class Filters:
             if value is not None:
                 clauses.append(condition)
                 self.params[key] = value
-        self.where = " AND ".join(clauses) or "TRUE"
+        self.where = " AND ".join(clauses)
 
 
 @router.get("/alerts")
@@ -52,16 +53,11 @@ def alerts(
                 ORDER BY occurred_at DESC, event_id
                 LIMIT :limit OFFSET :offset
             """),
-            dict(
-                **filters.params,
-                limit=paging.limit + 1,
-                offset=paging.offset(access.user_id),
-            ),
+            filters.params | paging.params(access.user_id),
         )
         return paging.page(
             access.user_id,
             [Alert.model_validate(row) for row in rows.mappings()],
-            already_paged=True,
         )
 
 
@@ -104,11 +100,7 @@ def usage(
     with admin(request, user, "usage.read") as (db, access):
         rows = db.execute(
             query,
-            dict(
-                **filters.params,
-                limit=paging.limit + 1,
-                offset=paging.offset(access.user_id),
-            ),
+            filters.params | paging.params(access.user_id),
         )
         items = []
         for row in rows.mappings():
@@ -117,4 +109,4 @@ def usage(
             items.append(
                 UsageGroup.model_validate(dict(group_id=group_id, summary=summary))
             )
-        return paging.page(access.user_id, items, already_paged=True)
+        return paging.page(access.user_id, items)

@@ -1,6 +1,7 @@
 import os
 import secrets
 from collections.abc import Iterator
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -15,9 +16,12 @@ from sqlalchemy.engine import Engine
 
 
 @pytest.fixture
-def stand(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[FastAPI, Engine, str, str]]:
+def stand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[FastAPI, Engine, str, str]]:
     if os.getenv("LK_INTEGRATION") != "1":
         pytest.skip("Требуются контейнеры ЛК")
+    monkeypatch.setenv("DELETION_DIR", str(tmp_path))
     env = dotenv_values("../.env")
     prefix = "postgresql+psycopg://"
     admin = f"{prefix}postgres:{env['POSTGRES_PASSWORD']}@127.0.0.1:55439/"
@@ -35,9 +39,11 @@ def stand(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[FastAPI, Engine, st
         old = secrets.token_urlsafe()
         with engine.begin() as db:
             bootstrap(db, name, old)
-        with pytest.raises(ValueError, match="Первый администратор уже создан"):
-            with engine.begin() as db:
-                bootstrap(db, name, old)
+        with (
+            pytest.raises(ValueError, match="Первый администратор уже создан"),
+            engine.begin() as db,
+        ):
+            bootstrap(db, name, old)
         command.upgrade(Config("alembic.ini"), "head")
         monkeypatch.setenv(
             "DATABASE_URL", f"{prefix}lk_app:{env['APP_PASSWORD']}@127.0.0.1:55439/{name}"

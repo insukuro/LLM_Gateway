@@ -1,8 +1,11 @@
 """Сборка FastAPI, подключение к сервисам и обработка ошибок."""
 
+import logging
 import secrets
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from time import monotonic
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -10,11 +13,15 @@ from fastapi.responses import JSONResponse
 from redis import Redis, RedisError
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from app import deletions
 from app.accounts import hasher
 from app.api import admin, auth, chats, files, overrides, reports, requests, roles, users
 from app.router_client import client
+from app.safe_log import log, log_uvicorn_limit
+from app.schemas import ErrorBody, ErrorEnvelope
 from app.settings import Settings
 
 ERRORS = {
@@ -34,9 +41,13 @@ ERRORS = {
 }
 
 
-def error(status: int) -> JSONResponse:
-    code, msg = ERRORS.get(status, ("INTERNAL_ERROR", "Внутренняя ошибка"))
-    return JSONResponse({"error": {"code": code, "message": msg}}, status_code=status)
+def error(status: int, *, demo_limit: bool = False) -> JSONResponse:
+    if demo_limit:
+        code, message = "DEMO_LIMIT_EXCEEDED", "Лимит демонстрации исчерпан"
+    else:
+        code, message = ERRORS.get(status, ("INTERNAL_ERROR", "Внутренняя ошибка"))
+    body = ErrorEnvelope(error=ErrorBody(code=code, message=message))
+    return JSONResponse(body.model_dump(), status_code=status)
 
 
 @asynccontextmanager
@@ -48,6 +59,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hide_parameters=True,
         connect_args={"connect_timeout": 4},
     )
+    # Отдельный пул не даёт параллельным чтениям истории занять все соединения
+    # и затем бесконечно ждать свободного соединения для записи аудита.
+    app.state.audit_engine = create_engine(
+        str(settings.database_url),
+        pool_size=2,
+        max_overflow=0,
+        pool_timeout=4,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        connect_args={"connect_timeout": 4, "options": "-c statement_timeout=4000"},
+    )
     app.state.cache = Redis.from_url(
         str(settings.redis_url),
         decode_responses=True,
@@ -56,11 +78,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.http = client(settings)
     app.state.dummy = hasher.hash(secrets.token_urlsafe())
+    # При перегрузке Uvicorn отвечает сам, до вызова HTTP middleware.
+    server_log = logging.getLogger("uvicorn.error")
+    server_log.addFilter(log_uvicorn_limit)
     try:
+        await run_in_threadpool(deletions.flush, app.state.engine)
         yield
     finally:
+        server_log.removeFilter(log_uvicorn_limit)
         app.state.http.close()
         app.state.cache.close()
+        app.state.audit_engine.dispose()
         app.state.engine.dispose()
 
 
@@ -80,28 +108,31 @@ def create_app() -> FastAPI:
     async def protect(
         req: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        started = monotonic()
         try:
             response = await call_next(req)
-        except (SQLAlchemyError, RedisError):
+        except (SQLAlchemyError, RedisError, sqlite3.Error):
             response = error(503)
         except Exception:
             response = error(500)
+        if (
+            # Сбой сервиса фиксируем в техническом журнале. Он не означает отказ в доступе.
+            400 <= response.status_code < 500
+            and hasattr(req.state, "user")
+            and req.scope["path"].startswith("/api/v1/admin/")
+        ):
+            try:
+                await run_in_threadpool(admin.record_denial, req)
+            except SQLAlchemyError:
+                response = error(503)
+        log("http", started=started, status=response.status_code)
         response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.exception_handler(HTTPException)
     async def http_error(req: Request, exc: HTTPException) -> Response:
-        if exc.status_code == 429 and exc.detail == "DEMO_LIMIT_EXCEEDED":
-            return JSONResponse(
-                {
-                    "error": {
-                        "code": "DEMO_LIMIT_EXCEEDED",
-                        "message": "Лимит демонстрации исчерпан",
-                    }
-                },
-                status_code=429,
-            )
-        return error(exc.status_code)
+        demo_limit = exc.status_code == 429 and exc.detail == "DEMO_LIMIT_EXCEEDED"
+        return error(exc.status_code, demo_limit=demo_limit)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(req: Request, exc: RequestValidationError) -> Response:

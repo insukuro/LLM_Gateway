@@ -2,6 +2,7 @@
 
 import argparse
 import signal
+import sqlite3
 import sys
 from getpass import getpass
 from threading import Event
@@ -9,10 +10,13 @@ from typing import get_args
 from uuid import UUID, uuid4
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import deletions
+from app.access import audit, bump_revision, revision
 from app.accounts import acceptable, hasher, normalize
+from app.safe_log import log
 from app.schemas import Permission
 from app.settings import DatabaseSettings
 
@@ -32,16 +36,6 @@ def owner_role(db: Connection, actor: UUID, *, recovery: bool = False) -> UUID:
     if role is None:
         raise ValueError("Укажите UUID владельца")
     return role
-
-
-def audit(db: Connection, actor: UUID, action: str, target: UUID) -> None:
-    db.execute(
-        text("""
-            INSERT INTO audit_log (id, actor_id, action, target_id, outcome)
-            VALUES (:id, :actor, :action, :target, 'allowed')
-        """),
-        dict(id=uuid4(), actor=actor, action=action, target=target),
-    )
 
 
 def bootstrap(db: Connection, username: str, password: str) -> None:
@@ -99,24 +93,27 @@ def reset_demo(db: Connection, actor: UUID, user: UUID) -> None:
 
 def set_history_access(db: Connection, actor: UUID, grant: bool) -> None:
     """Отдельное назначение для защищённой роли владельца. По умолчанию права нет."""
-    db.execute(text("UPDATE rbac_revision SET version = version + 1"))
+    revision(db, write=True)
     role = owner_role(db, actor)
     if grant:
-        db.execute(
+        changed = db.execute(
             text("""
                 INSERT INTO role_permissions VALUES (:role, 'chat.read_any', 'allow')
                 ON CONFLICT(role_id, permission_key) DO UPDATE SET effect = 'allow'
+                WHERE role_permissions.effect <> 'allow'
             """),
             dict(role=role),
         )
     else:
-        db.execute(
+        changed = db.execute(
             text("""
                 DELETE FROM role_permissions
                 WHERE role_id = :role AND permission_key = 'chat.read_any'
             """),
             dict(role=role),
         )
+    if changed.rowcount:
+        bump_revision(db, roles_changed=True)
     audit(db, actor, "grant_history" if grant else "revoke_history", role)
 
 
@@ -151,16 +148,21 @@ def run_cleanup_loop(engine: Engine) -> None:
             with engine.begin() as db:
                 db.execute(text("SET LOCAL lock_timeout='3s'"))
                 cleanup(db)
+            deletions.flush(engine)
             stop.wait(3600)
-        except SQLAlchemyError:
-            print('{"service":"lk","event":"cleanup_failed","code":"DATABASE"}', flush=True)
+        except (SQLAlchemyError, sqlite3.Error):
+            log("cleanup", code="DATABASE")
             stop.wait(60)
 
 
-def main() -> None:
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("bootstrap", help="Создать первого владельца")
+    restore = commands.add_parser(
+        "replay-deletions", help="Применить журнал к отдельной восстановленной базе"
+    )
+    restore.add_argument("database")
     clean = commands.add_parser("cleanup", help="Удалить данные с истёкшим сроком хранения")
     clean.add_argument("--watch", action="store_true", help="Повторять очистку каждый час")
 
@@ -170,37 +172,51 @@ def main() -> None:
         if action == "reset-demo":
             command.add_argument("user", type=UUID)
 
-    args = parser.parse_args()
-    engine = create_engine(
-        str(DatabaseSettings().database_url), hide_parameters=True, pool_pre_ping=True
-    )
+    return parser.parse_args()
 
-    if args.command == "cleanup" and args.watch:
-        try:
+
+def execute_command(db: Connection, args: argparse.Namespace) -> None:
+    match args.command:
+        case "bootstrap":
+            # На стенде две строки приходят из закрытого файла через stdin.
+            if sys.stdin.isatty():
+                username = input("Логин: ")
+                password = getpass("Временный пароль: ")
+            else:
+                username = input()
+                password = input()
+            bootstrap(db, username, password)
+        case "cleanup":
+            cleanup(db)
+        case "reset-demo":
+            reset_demo(db, args.actor, args.user)
+        case "recover-owner":
+            recover_owner(db, args.actor, getpass("Новый временный пароль: "))
+        case "grant-history" | "revoke-history":
+            set_history_access(db, args.actor, args.command == "grant-history")
+
+
+def main() -> None:
+    args = parse_args()
+    url = make_url(str(DatabaseSettings().database_url))
+    if args.command == "replay-deletions":
+        if not args.database.startswith("restore_") or not args.database.isidentifier():
+            raise ValueError("Имя отдельной базы должно начинаться с restore_")
+        url = url.set(database=args.database)
+
+    engine = create_engine(url, hide_parameters=True, pool_pre_ping=True)
+    try:
+        if args.command == "replay-deletions":
+            deletions.replay(engine)
+        elif args.command == "cleanup" and args.watch:
             run_cleanup_loop(engine)
-        finally:
-            engine.dispose()
-        return
-
-    with engine.begin() as db:
-        match args.command:
-            case "bootstrap":
-                # На стенде две строки приходят из закрытого файла через stdin.
-                if sys.stdin.isatty():
-                    username = input("Логин: ")
-                    password = getpass("Временный пароль: ")
-                else:
-                    username = input()
-                    password = input()
-                bootstrap(db, username, password)
-            case "cleanup":
-                cleanup(db)
-            case "reset-demo":
-                reset_demo(db, args.actor, args.user)
-            case "recover-owner":
-                recover_owner(db, args.actor, getpass("Новый временный пароль: "))
-            case "grant-history" | "revoke-history":
-                set_history_access(db, args.actor, args.command == "grant-history")
+        else:
+            with engine.begin() as db:
+                execute_command(db, args)
+            if args.command == "cleanup":
+                deletions.flush(engine)
+    finally:
+        engine.dispose()
 
 
 if __name__ == "__main__":

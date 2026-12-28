@@ -1,9 +1,9 @@
 """Каждый процесс читает только нужные ему параметры и секреты."""
 
-from typing import Literal
+from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, PostgresDsn, RedisDsn, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,10 +55,22 @@ class RouterSettings(DatabaseSettings):
 
 class Settings(FileSettings, RouterSettings):
     public_origin: str
+    # Uvicorn учитывает и текущее соединение. При лимите 1 даже первый запрос получит 503.
+    uvicorn_limit_concurrency: int | None = Field(default=None, ge=2)
     demo: Literal["true", "false"] = "false"
     local_docs: bool = False
     cursor_key: str = Field(min_length=32, repr=False)
     payload_hmac_key: str = Field(min_length=32, repr=False)
+
+    payload_hmac_version: int = Field(default=1, ge=1, le=2147483647)
+    payload_hmac_previous_keys: dict[int, str] | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def check_keys(self) -> Self:
+        for version, key in (self.payload_hmac_previous_keys or {}).items():
+            if not 0 < version < self.payload_hmac_version or len(key) < 32:
+                raise ValueError("Проверьте версии и длину предыдущих ключей HMAC")
+        return self
 
     @field_validator("public_origin")
     @classmethod

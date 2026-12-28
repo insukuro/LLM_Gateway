@@ -17,7 +17,13 @@ def test_config(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(key, "a" * 32)
     monkeypatch.setenv("ROUTER_BASE_URL", "https://router")
     monkeypatch.setenv("DEMO", "true")
-    assert Settings().demo == "true"
+    monkeypatch.setenv("UVICORN_LIMIT_CONCURRENCY", "1")
+    with pytest.raises(ValidationError, match="uvicorn_limit_concurrency"):
+        Settings()
+    monkeypatch.setenv("UVICORN_LIMIT_CONCURRENCY", "48")
+    settings = Settings()
+    assert settings.demo == "true"
+    assert settings.uvicorn_limit_concurrency == 48
     monkeypatch.setenv("DEMO", "yes")
     with pytest.raises(ValidationError):
         Settings()

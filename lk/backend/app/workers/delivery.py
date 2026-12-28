@@ -1,23 +1,24 @@
 """Доставка сохранённых запросов. Сетевые вызовы выполняются вне транзакций."""
 
 import signal
-from datetime import UTC, datetime
 from threading import Event
+from time import monotonic
 from typing import Any
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.access import Access, revision
 from app.messages import append_message
-from app.router_client import client, headers
-from app.schemas import ErrorBody, Failed, Result
+from app.router_client import client, exchange, failed, parse_result
+from app.safe_log import log, run_worker
+from app.schemas import Failed, Result
 from app.settings import RouterSettings
 
-adapter = TypeAdapter(Result)
+# Позже Router может рассматривать повтор как новую платную операцию.
+ROUTER_TTL_SECONDS = 24 * 60 * 60
 
 
 def still_allowed(db: Connection, job: RowMapping) -> bool:
@@ -29,8 +30,8 @@ def still_allowed(db: Connection, job: RowMapping) -> bool:
         text("""
             SELECT u.active AND NOT u.must_change_password
             FROM users AS u
-            JOIN chats AS c ON c.owner_id = u.id
-            WHERE u.id = :user_id AND c.id = :chat_id AND c.deleted_at IS NULL
+            JOIN active_chats AS c ON c.owner_id = u.id
+            WHERE u.id = :user_id AND c.id = :chat_id
         """),
         {"user_id": user_id, "chat_id": job["chat_id"]},
     )
@@ -52,21 +53,14 @@ def still_allowed(db: Connection, job: RowMapping) -> bool:
     )
 
 
-def failed(job: RowMapping, code: str) -> Failed:
-    return Failed(
-        request_id=job["request_id"],
-        chat_id=str(job["chat_id"]),
-        status="failed",
-        error=ErrorBody(code=code, message="Не удалось обработать запрос"),
-    )
-
-
 def finish(db: Connection, job: RowMapping, outcome: Result | None) -> None:
     request_id = job["request_id"]
     chat_uuid = job["chat_id"]
     if outcome is not None:
         outcome.request_id = request_id
     model = outcome.model_id if outcome and outcome.status == "done" else None
+    # Пока шёл HTTP-запрос, событие могло подтвердить итог. Сверяем его прямо
+    # в UPDATE, чтобы ошибка доставки не перезаписала уже учтённую операцию.
     changed = db.execute(
         text("""
             UPDATE requests
@@ -80,6 +74,8 @@ def finish(db: Connection, job: RowMapping, outcome: Result | None) -> None:
             WHERE request_id = :request_id
               AND generation = :generation
               AND delivery_state = 'pending'
+              AND (processing_state = 'pending' OR processing_state = :status
+                   OR :delivery = 'expired')
         """),
         dict(
             status=outcome.status if outcome else None,
@@ -91,12 +87,23 @@ def finish(db: Connection, job: RowMapping, outcome: Result | None) -> None:
             generation=job["generation"],
         ),
     )
-    # Если аренда уже перешла другому процессу, его поколение не даст записать ответ дважды.
-    if changed.rowcount and outcome and outcome.status == "done":
+    if not changed.rowcount:
+        # При расхождении запрашиваем итог через GET. Для устаревшей аренды
+        # retry ничего не меняет благодаря проверке поколения.
+        if outcome is not None:
+            retry(db, job, accepted=True)
+        return
+    if outcome is None or isinstance(outcome, Failed):
+        log(
+            "delivery",
+            request_id=job["router_request_id"],
+            code="EXPIRED" if outcome is None else "FAILED",
+        )
+    elif outcome.status == "done":
         append_message(db, chat_uuid, request_id, "assistant", outcome.answer)
 
 
-def claim(engine: Engine) -> RowMapping | None:
+def claim(db: Connection) -> RowMapping | None:
     """Берём один запрос на 30 секунд. Занятые другими процессами строки пропускаем."""
     query = text("""
         WITH candidate AS (
@@ -111,25 +118,52 @@ def claim(engine: Engine) -> RowMapping | None:
             lease_until = now() + interval '30 seconds'
         FROM candidate
         WHERE requests.request_id = candidate.request_id
-        RETURNING requests.*
+        RETURNING requests.*,
+            coalesce(extract(epoch FROM now() - first_sent_at), 0)::float AS age_seconds,
+            EXISTS (
+                SELECT FROM active_chats c WHERE c.id = requests.chat_id
+            ) AS chat_active
     """)
-    with engine.begin() as db:
-        job = db.execute(query).mappings().one_or_none()
-        if job is None or job["first_sent_at"]:
-            return job
+    return db.execute(query).mappings().one_or_none()
 
-        if not still_allowed(db, job):
-            finish(db, job, failed(job, "MODEL_FORBIDDEN"))
-            return None
 
+def prepare_delivery(db: Connection, job: RowMapping, wait_seconds: int) -> bool:
+    """Решаем, можно ли выходить в сеть. Сроки и аренду считаем по часам PostgreSQL."""
+    if not job["chat_active"]:
+        finish(db, job, None)
+        return False
+
+    # После явного отказа POST запрос точно не принят. При обрыве связи это неизвестно.
+    if job["submit_rejected"] and job["age_seconds"] >= wait_seconds:
+        finish(db, job, failed(job, "TIMEOUT"))
+        return False
+    if job["age_seconds"] >= ROUTER_TTL_SECONDS:
+        finish(db, job, None)
+        return False
+    if job["accepted"]:
+        return True
+
+    first_attempt = job["first_sent_at"] is None
+    if first_attempt and not still_allowed(db, job):
+        finish(db, job, failed(job, "MODEL_FORBIDDEN"))
+        return False
+
+    # Фиксируем начало до POST. При сбое после отправки исход снова неизвестен.
+    if first_attempt or job["submit_rejected"]:
         db.execute(
-            text("UPDATE requests SET first_sent_at = now() WHERE request_id = :id"),
+            text("""
+            UPDATE requests
+            SET first_sent_at = coalesce(first_sent_at, now()), submit_rejected = false
+            WHERE request_id = :id
+        """),
             {"id": job["request_id"]},
         )
-        return job
+    return True
 
 
-def retry(db: Connection, job: RowMapping, accepted: bool) -> None:
+def retry(
+    db: Connection, job: RowMapping, *, accepted: bool = False, rejected: bool = False
+) -> None:
     # Первый опрос после приёма запроса делаем быстро. Затем ждём до 10 секунд.
     if accepted and not job["accepted"]:
         delay = 0.25
@@ -140,49 +174,21 @@ def retry(db: Connection, job: RowMapping, accepted: bool) -> None:
     db.execute(
         text("""
             UPDATE requests
-            SET accepted = :accepted, lease_until = now() + :delay * interval '1 second'
+            SET accepted = accepted OR :accepted,
+                submit_rejected = :rejected AND NOT accepted,
+                lease_until = now() + :delay * interval '1 second'
             WHERE request_id = :request_id
               AND generation = :generation
               AND delivery_state = 'pending'
         """),
         {
             "accepted": accepted,
+            "rejected": rejected,
             "delay": delay,
             "request_id": job["request_id"],
             "generation": job["generation"],
         },
     )
-
-
-def parse_result(job: RowMapping, response: httpx.Response) -> Result:
-    """Ответ принимается только для исходного чата, запроса и выбранной модели."""
-    try:
-        result = adapter.validate_json(response.content)
-    except ValidationError:
-        return failed(job, "INTERNAL_ERROR")
-
-    if result.request_id != str(job["router_request_id"]) or result.chat_id != str(
-        job["chat_id"]
-    ):
-        return failed(job, "INTERNAL_ERROR")
-    if result.status == "failed":
-        # Внешний текст ошибки может содержать фрагменты запроса.
-        return failed(job, result.error.code)
-    if result.status == "done":
-        snapshot = job["snapshot"]
-        preference = snapshot["model_preference"]
-        if result.model_id not in snapshot["allowed_model_ids"] or "\0" in result.answer:
-            return failed(job, "INTERNAL_ERROR")
-        if preference["mode"] == "required" and result.model_id != preference["model_id"]:
-            return failed(job, "MODEL_FORBIDDEN")
-    return result
-
-
-def exchange(http: httpx.Client, job: RowMapping) -> httpx.Response:
-    auth = headers(job["user_id"])
-    if job["accepted"]:
-        return http.get(f"/v1/requests/{job['router_request_id']}", headers=auth)
-    return http.post("/v1/requests", headers=auth, json=job["snapshot"])
 
 
 def handle_response(
@@ -196,12 +202,20 @@ def handle_response(
         outcome = None
     elif status in {429, 503}:
         if can_retry:
-            retry(db, job, job["accepted"])
+            retry(db, job, rejected=not job["accepted"])
             return
         outcome = failed(job, "TIMEOUT")
+    elif status >= 500:
+        # При ошибке шлюза неизвестно, дошёл ли запрос. Как при обрыве связи,
+        # сохраняем UUID, а полученное событие переключит следующую попытку на GET.
+        retry(db, job)
+        return
     elif status in {200, 202}:
         outcome = parse_result(job, response)
-        if outcome.status == "pending":
+        # После 2xx повторяем только GET, даже если JSON оборвался.
+        if outcome is None:
+            log("delivery", request_id=job["router_request_id"], code="RETRY")
+        if outcome is None or outcome.status == "pending":
             retry(db, job, accepted=True)
             return
     else:
@@ -216,30 +230,43 @@ def handle_response(
 
 def tick(engine: Engine, http: httpx.Client, settings: RouterSettings) -> bool:
     """Один шаг доставки. Сетевой вызов не удерживает блокировки PostgreSQL."""
-    job = claim(engine)
-    if job is None:
-        return False
+    wait_seconds = settings.router_submit_wait_seconds
+    with engine.begin() as db:
+        job = claim(db)
+        if job is None:
+            return False
+        if not prepare_delivery(db, job, wait_seconds):
+            return True
 
-    started = job["first_sent_at"]
-    age = (datetime.now(UTC) - started).total_seconds() if started else 0
-
-    # Через сутки Router уже может считать повтор новой платной операцией.
-    if age >= 86_400:
-        with engine.begin() as db:
-            finish(db, job, None)
-        return True
-
+    sent_at = monotonic()
     try:
         response = exchange(http, job)
     except httpx.HTTPError:
+        log("router", started=sent_at, request_id=job["router_request_id"], code="NETWORK")
         with engine.begin() as db:
-            retry(db, job, job["accepted"])
+            retry(db, job)
         return True
 
-    can_retry = job["accepted"] or age < settings.router_submit_wait_seconds
+    log(
+        "router",
+        started=sent_at,
+        request_id=job["router_request_id"],
+        status=response.status_code,
+    )
+    age = job["age_seconds"] + (monotonic() - sent_at)
+    can_retry = job["accepted"] or age < wait_seconds
     with engine.begin() as db:
         handle_response(db, job, response, can_retry)
     return True
+
+
+def idle_delay(idle_seconds: float) -> float:
+    """После недавней работы проверяем очередь чаще, в простое бережём соединения БД."""
+    if idle_seconds < 1:
+        return 0.05
+    if idle_seconds < 5:
+        return 0.15
+    return 0.3
 
 
 def main() -> None:
@@ -258,18 +285,19 @@ def main() -> None:
         connect_args={"connect_timeout": 4},
     )
     with client(settings) as http:
+        last_job = monotonic()
         while not stop.is_set():
             try:
-                if not tick(engine, http, settings):
-                    stop.wait(0.3)
+                if tick(engine, http, settings):
+                    last_job = monotonic()
+                else:
+                    # Ждём только при пустой выборке. Аренда задания задаёт срок повтора.
+                    stop.wait(idle_delay(monotonic() - last_job))
             except SQLAlchemyError:
-                print(
-                    '{"service":"lk","event":"delivery_error","code":"DATABASE"}',
-                    flush=True,
-                )
+                log("delivery", code="DATABASE")
                 stop.wait(2)
     engine.dispose()
 
 
 if __name__ == "__main__":
-    main()
+    run_worker(main)
