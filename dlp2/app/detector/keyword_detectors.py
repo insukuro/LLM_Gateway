@@ -8,33 +8,32 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from datetime import date
 
+from app.core.config import settings
 from app.detector.models import Finding
 
-# --- словари по умолчанию (перекрываются настройками при необходимости) ---
-KW = {
-    "internal_passport": ("паспорт", "пасп", "серия", "выдан", "подраздел"),
-    "international_passport": (
-        "загран", "загранпаспорт", "заграничн", "foreign passport",
-    ),
-    "driving_license": (
-        "водительск", "удостоверен", "права", "license", "licence",
-    ),
-    "birth_certificate": ("свидетельство о рождении", "свид. о рожд", "актовая запись"),
-    "military_id": ("военный билет", "военник", "воен. билет"),
-    "vehicle_sts": ("стс", "свидетельство о регистрации", "сор тс"),
-    "vehicle_pts": ("птс", "паспорт тс", "паспорт транспортного"),
-    "mtpl": ("осаго", "полис осаго", "страховой полис"),
-    "employment_book": ("трудовая книжка", "трудовая", "тк №"),
-    "date_birth": (
-        "дата рождения", "д.р.", "д. р.", "родился", "родилась", "рожден", "dob",
-    ),
-}
 
-WINDOW = 40
+def _keyword_pattern(kind: str) -> str:
+    """Формирует регулярное выражение из настроенных ключевых слов."""
+    keywords = settings.DLP_KEYWORDS[kind]
+
+    parts = [
+        r"[ \t]+".join(re.escape(word) for word in keyword.split())
+        for keyword in keywords
+        if keyword.strip()
+    ]
+
+    return "|".join(parts) if parts else r"(?!)"
 
 
-def _whole_near(text: str, start: int, end: int, keywords: Iterable[str], window: int = WINDOW) -> bool:
+def _whole_near(
+    text: str,
+    start: int,
+    end: int,
+    keywords: Iterable[str],
+) -> bool:
+    window = settings.DLP_KEYWORD_WINDOW
     left = max(0, start - window)
     right = min(len(text), end + window)
     chunk = text[left:right].lower()
@@ -59,141 +58,426 @@ def _add(findings: list[Finding], etype: str, m: re.Match[str], text: str, kws: 
 
 
 # --- Очередь 1 ---
+def _passport_context(
+    text: str,
+    start: int,
+    end: int,
+    kind: str,
+) -> bool:
+    """Проверка паспортного контекста с учётом границ слов."""
+    left = max(0, start - settings.DLP_KEYWORD_WINDOW)
+    right = min(len(text), end + settings.DLP_KEYWORD_WINDOW)
+
+    before = text[left:start]
+    after = text[end:right]
+
+    if kind == "internal_passport":
+        # Исключаем технические документы и загранпаспорта.
+        excluded = re.compile(
+            r"\b(?:"
+            r"паспорт\s+(?:изделия|оборудования|товара|тс|транспортного)"
+            r"|технический\s+паспорт"
+            r"|заграничный\s+паспорт"
+            r"|загран\s+паспорт"
+            r")\b",
+            re.IGNORECASE,
+        )
+
+        before = excluded.sub(" ", before)
+        after = excluded.sub(" ", after)
+
+    for keyword in settings.DLP_KEYWORDS[kind]:
+        pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
+
+        if re.search(pattern, before, re.IGNORECASE):
+            return True
+
+        if re.search(pattern, after, re.IGNORECASE):
+            return True
+
+    return False
 
 def detect_internal_passport(text: str) -> list[Finding]:
-    """Внутренний паспорт РФ: 4 цифры серии + 6 цифр номера."""
+    """Внутренний паспорт РФ: 4 цифры серии и 6 цифр номера."""
     findings: list[Finding] = []
-    # 12 34 567890 | 1234 567890 | 1234567890
-    patterns = [
-        r"(?<!\d)\d{2}\s?\d{2}\s?\d{6}(?!\d)",
-        r"(?<!\d)\d{4}\s?\d{6}(?!\d)",
-    ]
-    for pat in patterns:
-        for m in re.finditer(pat, text):
-            digits = re.sub(r"\D", "", m.group(0))
-            if len(digits) != 10:
-                continue
-            _add(findings, "internal_passport", m, text, KW["internal_passport"])
+
+    pattern = re.compile(
+        r"(?<!\w)"
+        r"\d{2}[ \t]?\d{2}"
+        r"[ \t]*(?:(?:номер|№|[-–—])[ \t]*)?"
+        r"\d{6}"
+        r"(?!\w)",
+        re.IGNORECASE,
+    )
+
+    for m in pattern.finditer(text):
+        if not _passport_context(
+            text,
+            m.start(),
+            m.end(),
+            "internal_passport",
+        ):
+            continue
+
+        findings.append(
+            Finding(
+                type="internal_passport",
+                start=m.start(),
+                length=m.end() - m.start(),
+                value=m.group(0),
+            )
+        )
+
     return findings
 
 
 def detect_international_passport(text: str) -> list[Finding]:
-    """Загранпаспорт: обычно 9 цифр."""
+    """Загранпаспорт: 2 цифры серии и 7 цифр номера."""
     findings: list[Finding] = []
-    for m in re.finditer(r"(?<!\d)\d{9}(?!\d)", text):
-        _add(findings, "international_passport", m, text, KW["international_passport"])
+
+    pattern = re.compile(
+        r"(?<!\w)"
+        r"\d{2}"
+        r"[ \t]*(?:(?:номер|№|[-–—])[ \t]*)?"
+        r"\d{7}"
+        r"(?!\w)",
+        re.IGNORECASE,
+    )
+
+    for m in pattern.finditer(text):
+        if not _passport_context(
+            text,
+            m.start(),
+            m.end(),
+            "international_passport",
+        ):
+            continue
+
+        findings.append(
+            Finding(
+                type="international_passport",
+                start=m.start(),
+                length=m.end() - m.start(),
+                value=m.group(0),
+            )
+        )
+
     return findings
 
 
 def detect_driving_license(text: str) -> list[Finding]:
-    """ВУ: 10 цифр или 2 буквы + 6–10 цифр (упрощённо)."""
+    """Водительское удостоверение по формату и ключевому слову."""
     findings: list[Finding] = []
-    patterns = [
-        r"(?<!\d)\d{2}\s?\d{2}\s?\d{6}(?!\d)",
-        r"(?<![A-Za-zА-Яа-я])[A-ZА-Я]{2}\s?\d{6,10}(?!\d)",
-    ]
-    for pat in patterns:
-        for m in re.finditer(pat, text):
-            _add(findings, "driving_license", m, text, KW["driving_license"])
+
+    pattern = re.compile(
+        r"(?<!\w)"
+        r"(?:"
+        r"\d{2}[ \t]?\d{2}"
+        r"[ \t]*(?:(?:номер|№|[-–—])[ \t]*)?\d{6}"
+        r"|"
+        r"(?!ВУ\b)[А-ЯA-Z]{2}[ \t]*№?[ \t]*\d{6,10}"
+        r")"
+        r"(?!\w)",
+        re.IGNORECASE,
+    )
+
+    for m in pattern.finditer(text):
+        if not _whole_near(
+            text,
+            m.start(),
+            m.end(),
+            settings.DLP_KEYWORDS["driving_license"],
+        ):
+            continue
+
+        findings.append(
+            Finding(
+                type="driving_license",
+                start=m.start(),
+                length=m.end() - m.start(),
+                value=m.group(0),
+            )
+        )
+
     return findings
 
 
 def detect_login(text: str) -> list[Finding]:
-    """Только явная запись: логин/login/user: значение."""
+    """Поиск логинов только при наличии явного обозначения."""
     findings: list[Finding] = []
+
+    keywords = _keyword_pattern("login")
+
     pattern = re.compile(
-        r"(?i)(?:логин|login|user(?:name)?)\s*[:=]\s*([^\s,;]{2,64})"
+        rf"(?<!\w)(?:{keywords})"
+        r"[ \t]*[:=][ \t]*"
+        r"([\w@.+-]{2,64})(?=[\s,;]|$)",
+        re.IGNORECASE,
     )
+
     for m in pattern.finditer(text):
         val = m.group(1)
         start = m.start(1)
+
+        # Логин должен содержать хотя бы одну букву или цифру.
+        if not any(ch.isalnum() for ch in val):
+            continue
+
         findings.append(
-            Finding(type="login", start=start, length=len(val), value=val)
+            Finding(
+                type="login",
+                start=start,
+                length=len(val),
+                value=val,
+            )
         )
+
     return findings
 
 
 def detect_password(text: str) -> list[Finding]:
-    """Только явная запись: пароль/password: значение."""
+    """Поиск явно указанных паролей, включая значения в кавычках."""
     findings: list[Finding] = []
+
+    keywords = _keyword_pattern("password")
+
     pattern = re.compile(
-        r"(?i)(?:пароль|password|passwd|pwd)\s*[:=]\s*([^\s,;]{2,128})"
+        rf"(?<!\w)(?:{keywords})[ \t]*[:=][ \t]*"
+        r"(?!не[ \t]+помню\b)"
+        r'(?:"([^"\r\n]+)"|'
+        r"'([^'\r\n]+)'|"
+        r"«([^»\r\n]+)»|"
+        r"(\S+?)(?=,\s|\s|$))",
+        re.IGNORECASE,
     )
+
     for m in pattern.finditer(text):
-        val = m.group(1)
-        start = m.start(1)
+        # Определяем группу, содержащую значение пароля.
+        group = m.lastindex
+
+        if group is None:
+            continue
+
+        val = m.group(group)
+        start = m.start(group)
+
         findings.append(
-            Finding(type="password", start=start, length=len(val), value=val)
+            Finding(
+                type="password",
+                start=start,
+                length=len(val),
+                value=val,
+            )
         )
+
     return findings
 
 
-def detect_date(text: str, all_dates: bool = False) -> list[Finding]:
-    """
-    Дата: ДД.ММ.ГГГГ / ДД-ММ-ГГГГ / ДД/ММ/ГГГГ.
-    По умолчанию — только рядом с маркерами даты рождения.
-    """
-    findings: list[Finding] = []
-    pattern = re.compile(
-        r"(?<!\d)(?:0?[1-9]|[12]\d|3[01])[./\-](?:0?[1-9]|1[0-2])[./\-](?:19|20)\d{2}(?!\d)"
+# Названия месяцев для дат, записанных словами.
+_MONTHS = (
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+)
+
+
+_DATE_RE = re.compile(
+    r"(?<!\w)(?:"
+    r"(?:19|20)\d{2}-\d{2}-\d{2}"
+    r"|\d{1,2}([./-])\d{1,2}\1(?:19|20)\d{2}"
+    rf"|\d{{1,2}}\s+(?:{'|'.join(_MONTHS)})\s+"
+    r"(?:19|20)\d{2}(?:[ \t]+года)?"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _valid_date(value: str) -> bool:
+    """Проверка существования календарной даты."""
+    try:
+        if value[:4].isdigit() and value[4] == "-":
+            date.fromisoformat(value)
+
+        elif any(ch.isspace() for ch in value):
+            day, month, year = value.lower().split()[:3]
+            month_number = _MONTHS.index(month) + 1
+            date(int(year), month_number, int(day))
+
+        else:
+            day, month, year = re.split(r"[./-]", value)
+            date(int(year), int(month), int(day))
+
+    except ValueError:
+        return False
+
+    return True
+
+
+def _birth_context(text: str, start: int, end: int) -> bool:
+    """Проверка контекста даты рождения."""
+    left = max(0, start - settings.DLP_KEYWORD_WINDOW)
+    right = min(len(text), end + settings.DLP_KEYWORD_WINDOW)
+
+    before = text[left:start]
+    after = text[end:right]
+
+    # Ограничиваем контекст соседними датами.
+    before = _DATE_RE.sub("|", before).rsplit("|", 1)[-1]
+    after = _DATE_RE.sub("|", after).split("|", 1)[0]
+
+    # Исключаем неодушевлённые объекты.
+    excluded = re.compile(
+        r"\b(?:проект|продукт|сервис|сайт|бренд|бизнес|стартап|"
+        r"идея|компания|организация|система)\s+"
+        r"(?:родился|родилась|рождён|рожден|рождена)\b",
+        re.IGNORECASE,
     )
-    for m in pattern.finditer(text):
-        if all_dates or _whole_near(text, m.start(), m.end(), KW["date_birth"]):
-            findings.append(
-                Finding(type="date", start=m.start(), length=m.end() - m.start(), value=m.group(0))
+
+    before = excluded.sub(" ", before)
+    after = excluded.sub(" ", after)
+
+    for keyword in settings.DLP_KEYWORDS["date_birth"]:
+        pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
+
+        if re.search(pattern, before, re.IGNORECASE):
+            return True
+
+        if re.search(pattern, after, re.IGNORECASE):
+            return True
+
+    return False
+
+
+def detect_date(text: str, all_dates: bool = False) -> list[Finding]:
+    """По умолчанию определяет даты рождения, опционально все даты."""
+    findings: list[Finding] = []
+
+    for m in _DATE_RE.finditer(text):
+        value = m.group(0)
+
+        if not _valid_date(value):
+            continue
+
+        if not all_dates and not _birth_context(text, m.start(), m.end()):
+            continue
+
+        findings.append(
+            Finding(
+                type="date",
+                start=m.start(),
+                length=m.end() - m.start(),
+                value=value,
             )
+        )
+
     return findings
 
 
 # --- Очередь 2 ---
 
-def detect_birth_certificate(text: str) -> list[Finding]:
-    """Свидетельство о рождении: серия (рим/буквы) + номер (упрощённо 6 цифр)."""
+
+def _detect_document(
+    text: str,
+    entity_type: str,
+    pattern: str,
+) -> list[Finding]:
+    """Поиск документа по формату и ключевому слову."""
     findings: list[Finding] = []
-    patterns = [
-        r"(?i)(?<![A-Za-zА-Яа-я0-9])[IVXLC]{1,6}-[А-ЯA-Z]{2}\s?\d{6}(?!\d)",
-        r"(?<!\d)\d{6}(?!\d)",  # только с сильным ключевым словом
-    ]
-    for i, pat in enumerate(patterns):
-        for m in re.finditer(pat, text):
-            if i == 1 and not _whole_near(text, m.start(), m.end(), KW["birth_certificate"]):
-                continue
-            _add(findings, "birth_certificate", m, text, KW["birth_certificate"])
+
+    for m in re.finditer(
+        rf"(?<!\w)(?:{pattern})(?!\w)",
+        text,
+        re.IGNORECASE,
+    ):
+        _add(
+            findings,
+            entity_type,
+            m,
+            text,
+            settings.DLP_KEYWORDS[entity_type],
+        )
+
     return findings
+
+
+def detect_birth_certificate(text: str) -> list[Finding]:
+    """Свидетельство о рождении: серия и шестизначный номер."""
+    pattern = (
+        r"(?:[IVXLC]{1,6}-[А-ЯA-Z]{2}[ \t]*№?[ \t]*)?"
+        r"\d{6}"
+    )
+
+    return _detect_document(text, "birth_certificate", pattern)
 
 
 def detect_military_id(text: str) -> list[Finding]:
-    findings: list[Finding] = []
-    for m in re.finditer(r"(?<!\d)\d{1,2}\s?[А-ЯA-Z]{2}\s?\d{6,7}(?!\d)", text):
-        _add(findings, "military_id", m, text, KW["military_id"])
-    return findings
+    """Военный билет: буквенная серия и номер."""
+    pattern = (
+        r"(?:\d{1,2}[ \t]*)?"
+        r"[А-ЯA-Z]{2}[ \t]*№?[ \t]*\d{6,7}"
+    )
+
+    return _detect_document(text, "military_id", pattern)
 
 
 def detect_vehicle_sts(text: str) -> list[Finding]:
-    """СТС: 2 цифры + 2 буквы + 6 цифр (часто)."""
-    findings: list[Finding] = []
-    for m in re.finditer(r"(?<!\d)\d{2}\s?[А-ЯA-Z]{2}\s?\d{6}(?!\d)", text, re.I):
-        _add(findings, "vehicle_sts", m, text, KW["vehicle_sts"])
-    return findings
+    """СТС: цифровая или буквенно-цифровая серия и номер."""
+    pattern = (
+        r"\d{2}[ \t]*(?:\d{2}|[А-ЯA-Z]{2})"
+        r"[ \t]*№?[ \t]*\d{6}"
+    )
+
+    return _detect_document(text, "vehicle_sts", pattern)
 
 
 def detect_vehicle_pts(text: str) -> list[Finding]:
-    findings: list[Finding] = []
-    for m in re.finditer(r"(?<!\d)\d{2}\s?[А-ЯA-Z]{2}\s?\d{6}(?!\d)", text, re.I):
-        _add(findings, "vehicle_pts", m, text, KW["vehicle_pts"])
-    return findings
+    """ПТС: две цифры, две буквы и шестизначный номер."""
+    pattern = (
+        r"\d{2}[ \t]*[А-ЯA-Z]{2}"
+        r"[ \t]*№?[ \t]*\d{6}"
+    )
+
+    return _detect_document(text, "vehicle_pts", pattern)
 
 
 def detect_mtpl(text: str) -> list[Finding]:
-    """ОСАГО: серия 3 буквы + 10 цифр (упрощённо)."""
-    findings: list[Finding] = []
-    for m in re.finditer(r"(?i)(?<![A-ZА-Я])[А-ЯA-Z]{3}\s?\d{10}(?!\d)", text):
-        _add(findings, "mtpl", m, text, KW["mtpl"])
-    return findings
+    """ОСАГО: трёхбуквенная серия и десятизначный номер."""
+    pattern = r"[А-ЯA-Z]{3}[ \t]*№?[ \t]*\d{10}"
+
+    return _detect_document(text, "mtpl", pattern)
 
 
 def detect_employment_book(text: str) -> list[Finding]:
-    findings: list[Finding] = []
-    for m in re.finditer(r"(?i)(?:ТК|AT|АК)\s?-?\s?\d{6,7}", text):
-        _add(findings, "employment_book", m, text, KW["employment_book"])
-    return findings
+    """Трудовая книжка: серия с римскими цифрами и номер."""
+    pattern = (
+        r"(?:"
+        r"(?:ТК|АТ|AT|АК)(?:-[IVX]+)?"
+        r"[ \t]*(?!№)[ \t]*\d{6,7}"
+        r"|"
+        r"(?:ТК|АТ|AT|АК)-[IVX]+[ \t]*№[ \t]*\d{6,7}"
+        r"|"
+        r"\d{7}"
+        r")"
+    )
+
+    hits = _detect_document(text, "employment_book", pattern)
+
+    # Для номера без серии дополнительно требуем знак №.
+    return [
+        hit
+        for hit in hits
+        if not hit.value.isdigit()
+        or re.search(
+            r"№[ \t]*$",
+            text[max(0, hit.start - settings.DLP_KEYWORD_WINDOW):hit.start],
+        )
+    ]

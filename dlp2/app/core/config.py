@@ -1,4 +1,4 @@
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -63,6 +63,114 @@ class Settings(BaseSettings):
     DLP_DETECT_API_KEY: bool = True
 
     DLP_API_KEY_PREFIXES: list[str] = ["sk-", "pk_", "AKIA", "ghp_", "github_pat_", "xoxb-"]
+
+    # --- Задача 1023: настройки детекторов по ключевым словам ---
+
+    # Размер окна поиска ключевых слов в символах.
+    DLP_KEYWORD_WINDOW: int = Field(default=40, ge=0)
+
+    # Ключевые слова документов, дат и учётных данных.
+    DLP_KEYWORDS: dict[str, tuple[str, ...]] = {
+        "internal_passport": (
+            "паспорт",
+            "пасп",
+            "паспорт рф",
+            "паспорт гражданина",
+        ),
+        "international_passport": (
+            "загранпаспорт",
+            "загран",
+            "заграничный паспорт",
+            "загран паспорт",
+            "foreign passport",
+        ),
+        "driving_license": (
+            "водительское удостоверение",
+            "водительского удостоверения",
+            "водительскому удостоверению",
+            "водительским удостоверением",
+            "водительские права",
+            "водительских прав",
+            "водительскими правами",
+            "в/у",
+            "ву",
+            "driver license",
+            "driver's license",
+            "driving licence",
+            "driving license",
+        ),
+        "login": (
+            "логин",
+            "login",
+            "username",
+            "user name",
+        ),
+        "password": (
+            "пароль",
+            "password",
+            "passwd",
+            "pwd",
+        ),
+        "date_birth": (
+            "дата рождения",
+            "дату рождения",
+            "даты рождения",
+            "д.р.",
+            "д. р.",
+            "родился",
+            "родилась",
+            "рожден",
+            "рождён",
+            "рождена",
+            "dob",
+            "date of birth",
+        ),
+        "birth_certificate": (
+            "свидетельство о рождении",
+            "свидетельства о рождении",
+            "свидетельстве о рождении",
+            "свид. о рожд",
+        ),
+        "military_id": (
+            "военный билет",
+            "военного билета",
+            "военном билете",
+            "военник",
+            "воен. билет",
+        ),
+        "vehicle_sts": (
+            "стс",
+            "свидетельство о регистрации тс",
+            "свидетельство о регистрации транспортного средства",
+            "сор тс",
+        ),
+        "vehicle_pts": (
+            "птс",
+            "паспорт тс",
+            "паспорт транспортного средства",
+        ),
+        "mtpl": (
+            "осаго",
+            "полис осаго",
+            "полиса осаго",
+        ),
+        "employment_book": (
+            "трудовая книжка",
+            "трудовой книжки",
+            "трудовой книжке",
+            "тк №",
+        ),
+    }
+    @field_validator("DLP_KEYWORDS")
+    @classmethod
+    def merge_keywords(
+        cls,
+        value: dict[str, tuple[str, ...]],
+    ) -> dict[str, tuple[str, ...]]:
+        """Сохраняет стандартные словари при частичном переопределении."""
+        defaults = cls.model_fields["DLP_KEYWORDS"].default
+
+        return {**defaults, **value}
 
     # Очередь 1 — документы / учётные данные / даты
     DLP_DETECT_INTERNAL_PASSPORT: bool = True
