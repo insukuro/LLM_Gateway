@@ -1151,3 +1151,130 @@ def test_employment_book_rejects_order_number():
     text = "трудовая книжка, заказ 1234567"
 
     assert detect_employment_book(text) == []
+
+
+# ----- Задача 1023: падежи внутреннего паспорта -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("паспорт 4510 123456", "4510 123456"),
+        ("копия паспорта 4510 123456", "4510 123456"),
+        ("номер паспорта 4510 123456", "4510 123456"),
+        ("данные паспорта: 45 10 123456", "45 10 123456"),
+        ("по паспорту 4510 123456", "4510 123456"),
+        ("с паспортом 4510 123456", "4510 123456"),
+        ("в паспорте 4510 123456", "4510 123456"),
+        ("КОПИЯ ПАСПОРТА 4510 123456", "4510 123456"),
+    ],
+    ids=[
+        "nominative",
+        "genitive-copy",
+        "genitive-number",
+        "genitive-data",
+        "dative",
+        "instrumental",
+        "prepositional",
+        "uppercase-genitive",
+    ],
+)
+def test_internal_passport_cases(text, expected):
+    findings = detect_internal_passport(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "internal_passport"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+# ----- Задача 1023: падежи загранпаспорта -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("загранпаспорт 71 1234567", "71 1234567"),
+        ("загранпаспорта 71 1234567", "71 1234567"),
+        ("по загранпаспорту 71 1234567", "71 1234567"),
+        ("с загранпаспортом 71 1234567", "71 1234567"),
+        ("в загранпаспорте 71 1234567", "71 1234567"),
+        ("копия заграничного паспорта 71 1234567", "71 1234567"),
+        ("по заграничному паспорту 71 1234567", "71 1234567"),
+        ("с заграничным паспортом 71 1234567", "71 1234567"),
+        ("в заграничном паспорте 71 1234567", "71 1234567"),
+        ("ЗАГРАНПАСПОРТА 71 1234567", "71 1234567"),
+    ],
+    ids=[
+        "nominative",
+        "genitive",
+        "dative",
+        "instrumental",
+        "prepositional",
+        "full-genitive",
+        "full-dative",
+        "full-instrumental",
+        "full-prepositional",
+        "uppercase-genitive",
+    ],
+)
+def test_international_passport_cases(text, expected):
+    findings = detect_international_passport(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "international_passport"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+# ----- Задача 1023: исключение ложных срабатываний -----
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "паспортный стол 4510 123456",
+        "паспорт изделия 4510 123456",
+        "паспорт оборудования 4510 123456",
+        "копия паспорта изделия 4510 123456",
+        "номер паспорта оборудования 4510 123456",
+        "по паспорту изделия 4510 123456",
+        "с паспортом оборудования 4510 123456",
+        "в паспорте изделия 4510 123456",
+        "копия технического паспорта 4510 123456",
+        "по техническому паспорту 4510 123456",
+        "номер паспорта товара 4510 123456",
+        "копия заграничного паспорта 4510 123456",
+        "паспортные данные товара 4510 123456",
+        "паспортизация оборудования 4510 123456",
+    ],
+    ids=[
+        "passport-office",
+        "product-passport",
+        "equipment-passport",
+        "product-genitive",
+        "equipment-genitive",
+        "product-dative",
+        "equipment-instrumental",
+        "product-prepositional",
+        "technical-genitive",
+        "technical-dative",
+        "goods-genitive",
+        "foreign-wrong-format",
+        "passport-adjective",
+        "passportization",
+    ],
+)
+def test_passport_cases_negative(text):
+    assert detect_internal_passport(text) == []
+    assert detect_international_passport(text) == []
