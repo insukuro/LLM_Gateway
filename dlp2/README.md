@@ -3,6 +3,31 @@
 Сервис проверяет текстовые фрагменты перед передачей в LLM. Контракт API находится в
 `K2-interop-1.0.0.openapi.yaml`. Файл `dlp-contract-stable.md` оставлен для истории.
 
+## Быстрый локальный запуск
+
+Для проверки на своём компьютере, без TLS и без модели ФИО. Нужны Python 3.12 и Git.
+Команды для Windows PowerShell из каталога `dlp2`:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:DLP_SERVICE_TOKEN = "test-token"
+$env:DLP_HMAC_KEY = "test-hmac-key-for-local-check-only-000"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Во втором окне из того же каталога:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health/ready
+$h = @{ Authorization = "Bearer test-token" }
+$body = '{"request_id":"11111111-1111-4111-8111-111111111111","fragments":[{"id":"f1","text":"mail user@example.invalid phone +7 900 000-00-00"}]}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/interop/v1/check -Headers $h -ContentType "application/json" -Body $body
+Invoke-RestMethod -Uri http://127.0.0.1:8000/interop/v1/check/11111111-1111-4111-8111-111111111111 -Headers $h | ConvertTo-Json -Depth 5
+```
+
+Ожидается `status` `done`, `verdict` `mask` и два плейсхолдера вместо почты и телефона.
+
 ## Запуск
 
 Используйте Python 3.12. Из каталога `dlp2` установите зависимости и модель ФИО.
@@ -70,8 +95,7 @@ python -m scripts.measure_person_model
 ```
 
 Синтетический набор примеров оценки мал и служит для проверки скрипта.
-Он не подтверждает качество на рабочем корпусе. Доступ к корпусу заявки
-№1025 требует авторизации. Не помещайте рабочий корпус в Git.
+Он не подтверждает качество на рабочем корпусе. Не помещайте рабочий корпус в Git.
 
 ```bash
 python -m app.serve
@@ -132,6 +156,71 @@ TCP-адресов, третья проверяет HTTPS readiness с пров�
 Для смены токена обновите секрет окружения и пересоздайте контейнер с новой конфигурацией.
 Для Compose используйте `up -d --force-recreate`. После пересоздания старый токен
 отклоняется. Задачи в памяти при этом удаляются.
+
+## Типы и их состояние
+
+Всего 26 типов, по умолчанию включены 18. Каждый тип управляется переменной
+`DLP_DETECT_<ТИП>` со значением `true` или `false`.
+
+| Тип | Что распознаётся | По умолчанию | Переменная |
+|---|---|---|---|
+| `email` | Адрес электронной почты | включён | `DLP_DETECT_EMAIL` |
+| `phone` | Телефон | включён | `DLP_DETECT_PHONE` |
+| `card` | Банковская карта | включён | `DLP_DETECT_CARD` |
+| `snils` | СНИЛС | включён | `DLP_DETECT_SNILS` |
+| `inn` | ИНН | включён | `DLP_DETECT_INN` |
+| `ogrnip` | ОГРНИП | включён | `DLP_DETECT_OGRNIP` |
+| `mhi_number` | Полис ОМС | включён | `DLP_DETECT_MHI_NUMBER` |
+| `bank_account` | Банковский счёт | включён | `DLP_DETECT_BANK_ACCOUNT` |
+| `ip_address` | IP-адрес | включён | `DLP_DETECT_IP_ADDRESS` |
+| `mac_address` | MAC-адрес | включён | `DLP_DETECT_MAC_ADDRESS` |
+| `vin` | VIN | включён | `DLP_DETECT_VIN` |
+| `api_key` | Ключ доступа | включён | `DLP_DETECT_API_KEY` |
+| `internal_passport` | Паспорт РФ | включён | `DLP_DETECT_INTERNAL_PASSPORT` |
+| `international_passport` | Загранпаспорт | включён | `DLP_DETECT_INTERNATIONAL_PASSPORT` |
+| `driving_license` | Водительское удостоверение | включён | `DLP_DETECT_DRIVING_LICENSE` |
+| `login` | Логин | включён | `DLP_DETECT_LOGIN` |
+| `password` | Пароль | включён | `DLP_DETECT_PASSWORD` |
+| `date` | Дата рождения; все даты при `DLP_DATE_ALL_DATES=true` | включён | `DLP_DETECT_DATE` |
+| `birth_certificate` | Свидетельство о рождении | выключен | `DLP_DETECT_BIRTH_CERTIFICATE` |
+| `military_id` | Военный билет | выключен | `DLP_DETECT_MILITARY_ID` |
+| `vehicle_sts` | СТС | выключен | `DLP_DETECT_VEHICLE_STS` |
+| `vehicle_pts` | ПТС | выключен | `DLP_DETECT_VEHICLE_PTS` |
+| `mtpl` | Полис ОСАГО | выключен | `DLP_DETECT_MTPL` |
+| `employment_book` | Трудовая книжка | выключен | `DLP_DETECT_EMPLOYMENT_BOOK` |
+| `person` | ФИО | выключен | `DLP_DETECT_PERSON` |
+| `address` | Адрес | выключен | `DLP_DETECT_ADDRESS` |
+
+## Правило пересечений
+
+Если найденные участки пересекаются, закрывается весь общий участок. Тип берётся у более
+длинной находки, объединённый участок считается один раз. Одинаковое значение одного типа
+в пределах пакета получает один плейсхолдер.
+
+## Дополнительные настройки детекторов
+
+| Переменная | Назначение |
+|---|---|
+| `DLP_API_KEY_PREFIXES` | JSON-массив начал ключей доступа (`sk-`, `AKIA`, `ghp_` и другие) |
+| `DLP_KEYWORDS` | JSON-объект: тип и его ключевые слова; дополняет стандартный словарь по типам |
+| `DLP_KEYWORD_WINDOW` | расстояние поиска ключевого слова в символах, по умолчанию 40 |
+| `DLP_DATE_ALL_DATES` | маскировать все даты, а не только даты рождения |
+| `DLP_HTTPS_PORT` | порт HTTPS, по умолчанию 443 |
+| `DLP_TLS_KEY_PASSWORD` | пароль приватного ключа, если он зашифрован |
+
+## Известные ограничения
+
+- Значение, разделённое между фрагментами или записанное словами, не распознаётся.
+- Логин и пароль, указанные без двоеточия, не распознаются.
+- На проверочной части корпуса пропущен один пример водительского удостоверения.
+- `person` и `address` выключены: на проверочной части корпуса они не достигают порога качества.
+- Замеры на ВМ (4 ядра, 30.12.2026): при включённом `person` пакеты 64 KiB успешно
+  обработаны в 76 из 100 запросов при 5 параллельных и в 4 из 100 при 20 параллельных.
+  Остальные завершились ошибкой по пределу 18 секунд. Без `person` ошибок не было.
+- Уже начатая обработка не прерывается. Если все обработчики заняты долгими задачами,
+  следующие запросы получают `failed` по таймауту, хотя `/health/ready` отвечает 200.
+- Если запись результата в хранилище не удалась, задача остаётся в `pending` до конца срока хранения.
+- Задачи хранятся в памяти одного процесса и теряются при перезапуске.
 
 ## Корпус и отчёт о качестве
 

@@ -1,6 +1,7 @@
 services:
   dlp2:
     build: .
+    restart: unless-stopped
     env_file:
       - ${DLP_ENV_FILE:-.env}
     environment:
@@ -35,6 +36,7 @@ services:
       - /tmp
   proxy:
     image: haproxy:3.2.0-alpine
+    restart: unless-stopped
     ports:
       - "${DLP_PUBLISH_ADDRESS:-0.0.0.0}:${DLP_PUBLISH_PORT:-443}:443"
     volumes:
