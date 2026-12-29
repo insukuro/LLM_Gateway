@@ -10,6 +10,7 @@ import math
 import re
 from collections import Counter
 
+from app.core.config import settings
 from app.detector.checksums import inn_ok, luhn_ok, ogrnip_ok, snils_ok
 from app.detector.models import Finding
 
@@ -52,6 +53,17 @@ OMS_KEYWORDS = (
     "медстрахованию",
 )
 
+# Полное название длиннее обычного окна поиска, поэтому окно для него увеличено.
+OMS_PHRASES = (
+    "обязательное медицинское страхование",
+    "обязательного медицинского страхования",
+    "обязательному медицинскому страхованию",
+)
+OMS_PHRASE_WINDOW = 60
+
+# Слова, которые однозначно указывают на номер ОМС, а не на карту.
+OMS_EXACT_KEYWORDS = ("омс", "енп", *OMS_PHRASES)
+
 
 # Идентификационный номер налогоплательщика.
 INN_KEYWORDS = (
@@ -72,6 +84,10 @@ INN_KEYWORDS = (
 # Регистрационный номер индивидуального предпринимателя.
 OGRNIP_KEYWORDS = (
     "огрнип",
+    "огрнипа",
+    "огрнипу",
+    "огрнипом",
+    "огрнипе",
     "ogrnip",
     "предприниматель",
     "предпринимателя",
@@ -81,7 +97,7 @@ OGRNIP_KEYWORDS = (
 )
 
 
-SNILS_KEYWORDS = ("снилс", "snils")
+SNILS_KEYWORDS = ("снилс", "снилса", "снилсу", "снилсом", "снилсе", "snils")
 
 
 # Банковские и расчётные счета.
@@ -131,6 +147,7 @@ IP_KEYWORDS = (
     "адресом",
     "адресе",
 )
+MAC_KEYWORDS = ("mac", "мак-адрес")
 VIN_KEYWORDS = ("vin", "вин")
 
 # пробелы и тире, включая неразрывные и длинные
@@ -163,6 +180,7 @@ def _nearest_keyword_kind(
     start: int,
     end: int,
     window: int = 40,
+    oms_keywords: tuple[str, ...] = OMS_KEYWORDS,
 ) -> str | None:
     """
     Ближайшее целое слово из CARD/OMS.
@@ -172,7 +190,7 @@ def _nearest_keyword_kind(
     right = min(len(text), end + window)
     best: tuple[int, str] | None = None  # (distance, kind)
 
-    for kind, kws in (("card", CARD_KEYWORDS), ("oms", OMS_KEYWORDS)):
+    for kind, kws in (("card", CARD_KEYWORDS), ("oms", oms_keywords)):
         for kw in kws:
             for m in re.finditer(
                 rf"(?<![a-zа-яё0-9]){re.escape(kw)}(?![a-zа-яё0-9])",
@@ -218,6 +236,22 @@ def detect_card(text: str) -> list[Finding]:
 
         # 16 цифр + ближайшее слово «полис/ОМС» без карточного префикса → не карта
         if len(num) == 16 and kind == "oms" and not prefix_ok:
+            continue
+        # Явное «ОМС» или «ЕНП» ближе слова «карта»: номер относится к mhi_number.
+        # Если тип mhi_number выключен, номер по-прежнему закрывается как карта.
+        if (
+            len(num) == 16
+            and settings.DLP_DETECT_MHI_NUMBER
+            and _nearest_keyword_kind(
+                text,
+                m.start(),
+                m.end(),
+                OMS_PHRASE_WINDOW,
+                OMS_EXACT_KEYWORDS,
+            )
+            == "oms"
+            and _has_oms_context(text, m.start(), m.end())
+        ):
             continue
         # ближайшее «карта/visa/мир» или префикс платёжной системы
         if not (prefix_ok or kind == "card"):
@@ -285,6 +319,12 @@ def detect_ogrnip(text: str) -> list[Finding]:
     return findings
 
 
+def _has_oms_context(text: str, start: int, end: int) -> bool:
+    return _whole_word_near(text, start, end, OMS_KEYWORDS) or _whole_word_near(
+        text, start, end, OMS_PHRASES, OMS_PHRASE_WINDOW
+    )
+
+
 def detect_mhi_number(text: str) -> list[Finding]:
     findings: list[Finding] = []
     pattern = re.compile(rf"(?<!\d)(?:\d{_SEP}*){{15}}\d(?!\d)")
@@ -293,7 +333,7 @@ def detect_mhi_number(text: str) -> list[Finding]:
         num = _digits(raw)
         if len(num) != 16 or _all_zeros(num) or not luhn_ok(num):
             continue
-        if not _whole_word_near(text, m.start(), m.end(), OMS_KEYWORDS):
+        if not _has_oms_context(text, m.start(), m.end()):
             continue
         # если ближайшее слово карточной природы и есть префикс карты — не mhi
         kind = _nearest_keyword_kind(text, m.start(), m.end())
@@ -414,12 +454,22 @@ def detect_mac_address(text: str) -> list[Finding]:
     pattern = re.compile(
         r"(?<!\w)(?:"
         # Шесть групп по два символа через двоеточие или дефис.
+        # Соседняя группа означает более длинный идентификатор, а не MAC.
+        r"(?<!(?<!\w)[0-9A-Fa-f]{2}[-:])"
         r"[0-9A-Fa-f]{2}([-:])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}"
+        r"(?!\1[0-9A-Fa-f]{2}(?!\w))"
         # Три группы по четыре символа через точку.
         r"|(?<!\w\.)(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}(?!\.\w)"
         r")(?!\w)"
     )
     for m in pattern.finditer(text):
+        # Только цифры через точку похожи на суммы, версии и даты.
+        if (
+            "." in m.group(0)
+            and not re.search(r"[A-Fa-f]", m.group(0))
+            and not _whole_word_near(text, m.start(), m.end(), MAC_KEYWORDS)
+        ):
+            continue
         findings.append(
             Finding(
                 type="mac_address",
@@ -494,8 +544,6 @@ def _looks_random(body: str) -> bool:
 
 
 def detect_api_key(text: str) -> list[Finding]:
-    from app.core.config import settings
-
     prefixes = list(
         getattr(
             settings,

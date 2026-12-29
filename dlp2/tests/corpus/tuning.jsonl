@@ -56,6 +56,7 @@
 {"id": "t-snils-pos-03", "kind": "positive", "target": "snils", "fragments": [{"id": "f1", "text": "Номер 123-123-123 84 в анкете"}], "entities": [{"fragment": "f1", "type": "snils", "start": 6, "end": 20, "value": "123-123-123 84"}]}
 {"id": "t-snils-pos-04", "kind": "positive", "target": "snils", "fragments": [{"id": "f1", "text": "СНИЛС сотрудника — 155 255 355 64"}], "entities": [{"fragment": "f1", "type": "snils", "start": 19, "end": 33, "value": "155 255 355 64"}]}
 {"id": "t-snils-pos-05", "kind": "positive", "target": "snils", "fragments": [{"id": "f1", "text": "Проверьте СНИЛС 100-200-300 30, затем подпишите"}], "entities": [{"fragment": "f1", "type": "snils", "start": 16, "end": 30, "value": "100-200-300 30"}]}
+{"id": "t-snils-pos-06", "kind": "positive", "target": "snils", "fragments": [{"id": "f1", "text": "СНИЛСа 11223344595 достаточно"}], "entities": [{"fragment": "f1", "type": "snils", "start": 7, "end": 18, "value": "11223344595"}]}
 {"id": "t-snils-neg-01", "kind": "negative", "target": "snils", "fragments": [{"id": "f1", "text": "СНИЛС 112-233-445 00"}], "entities": []}
 {"id": "t-snils-neg-02", "kind": "negative", "target": "snils", "fragments": [{"id": "f1", "text": "Номер 12312312384 в журнале"}], "entities": []}
 {"id": "t-snils-neg-03", "kind": "negative", "target": "snils", "fragments": [{"id": "f1", "text": "СНИЛС не указан"}], "entities": []}
@@ -76,6 +77,7 @@
 {"id": "t-ogrnip-pos-03", "kind": "positive", "target": "ogrnip", "fragments": [{"id": "f1", "text": "ИП, рег. номер 320000000003331"}], "entities": [{"fragment": "f1", "type": "ogrnip", "start": 15, "end": 30, "value": "320000000003331"}]}
 {"id": "t-ogrnip-pos-04", "kind": "positive", "target": "ogrnip", "fragments": [{"id": "f1", "text": "Индивидуальный предприниматель, 318000000044449"}], "entities": [{"fragment": "f1", "type": "ogrnip", "start": 32, "end": 47, "value": "318000000044449"}]}
 {"id": "t-ogrnip-pos-05", "kind": "positive", "target": "ogrnip", "fragments": [{"id": "f1", "text": "огрнип 304000000000018 проверен"}], "entities": [{"fragment": "f1", "type": "ogrnip", "start": 7, "end": 22, "value": "304000000000018"}]}
+{"id": "t-ogrnip-pos-06", "kind": "positive", "target": "ogrnip", "fragments": [{"id": "f1", "text": "ОГРНИПа 315000000000228 нет в базе"}], "entities": [{"fragment": "f1", "type": "ogrnip", "start": 8, "end": 23, "value": "315000000000228"}]}
 {"id": "t-ogrnip-neg-01", "kind": "negative", "target": "ogrnip", "fragments": [{"id": "f1", "text": "ОГРНИП 304000000000019"}], "entities": []}
 {"id": "t-ogrnip-neg-02", "kind": "negative", "target": "ogrnip", "fragments": [{"id": "f1", "text": "Тип 315000000000228 прибора"}], "entities": []}
 {"id": "t-ogrnip-neg-03", "kind": "negative", "target": "ogrnip", "fragments": [{"id": "f1", "text": "ОГРНИП не найден"}], "entities": []}
@@ -86,6 +88,8 @@
 {"id": "t-mhi_number-pos-03", "kind": "positive", "target": "mhi_number", "fragments": [{"id": "f1", "text": "ЕНП 6600000000003336"}], "entities": [{"fragment": "f1", "type": "mhi_number", "start": 4, "end": 20, "value": "6600000000003336"}]}
 {"id": "t-mhi_number-pos-04", "kind": "positive", "target": "mhi_number", "fragments": [{"id": "f1", "text": "ОМС: 7200000000000227, прикреплён"}], "entities": [{"fragment": "f1", "type": "mhi_number", "start": 5, "end": 21, "value": "7200000000000227"}]}
 {"id": "t-mhi_number-pos-05", "kind": "positive", "target": "mhi_number", "fragments": [{"id": "f1", "text": "Номер полиса ОМС 7700 0000 0000 0016."}], "entities": [{"fragment": "f1", "type": "mhi_number", "start": 17, "end": 36, "value": "7700 0000 0000 0016"}]}
+{"id": "t-mhi_number-pos-06", "kind": "positive", "target": "mhi_number", "fragments": [{"id": "f1", "text": "Полис обязательного медицинского страхования № 6600000000003336"}], "entities": [{"fragment": "f1", "type": "mhi_number", "start": 47, "end": 63, "value": "6600000000003336"}]}
+{"id": "t-mhi_number-pos-07", "kind": "positive", "target": "mhi_number", "fragments": [{"id": "f1", "text": "ЕНП пациента: 5400000000044441"}], "entities": [{"fragment": "f1", "type": "mhi_number", "start": 14, "end": 30, "value": "5400000000044441"}]}
 {"id": "t-mhi_number-neg-01", "kind": "negative", "target": "mhi_number", "fragments": [{"id": "f1", "text": "Полис ОМС 7700000000000017"}], "entities": []}
 {"id": "t-mhi_number-neg-02", "kind": "negative", "target": "mhi_number", "fragments": [{"id": "f1", "text": "Полис не нужен"}], "entities": []}
 {"id": "t-mhi_number-neg-03", "kind": "negative", "target": "mhi_number", "fragments": [{"id": "f1", "text": "Номер 6600000000003336 в накладной"}], "entities": []}
@@ -121,6 +125,7 @@
 {"id": "t-mac_address-neg-03", "kind": "negative", "target": "mac_address", "fragments": [{"id": "f1", "text": "Сумма 1234.5678.9012"}], "entities": []}
 {"id": "t-mac_address-neg-04", "kind": "negative", "target": "mac_address", "fragments": [{"id": "f1", "text": "Время 10:20:30:40"}], "entities": []}
 {"id": "t-mac_address-neg-05", "kind": "negative", "target": "mac_address", "fragments": [{"id": "f1", "text": "Ключ 00:1A:2B:3C:4D:5E:6F"}], "entities": []}
+{"id": "t-mac_address-neg-06", "kind": "negative", "target": "mac_address", "fragments": [{"id": "f1", "text": "Каталог 2026.1228.1015"}], "entities": []}
 {"id": "t-vin-pos-01", "kind": "positive", "target": "vin", "fragments": [{"id": "f1", "text": "VIN XTA210990Y2766389"}], "entities": [{"fragment": "f1", "type": "vin", "start": 4, "end": 21, "value": "XTA210990Y2766389"}]}
 {"id": "t-vin-pos-02", "kind": "positive", "target": "vin", "fragments": [{"id": "f1", "text": "ВИН: WVWZZZ1JZXW000001"}], "entities": [{"fragment": "f1", "type": "vin", "start": 5, "end": 22, "value": "WVWZZZ1JZXW000001"}]}
 {"id": "t-vin-pos-03", "kind": "positive", "target": "vin", "fragments": [{"id": "f1", "text": "vin-код JTDBE32K123456789"}], "entities": [{"fragment": "f1", "type": "vin", "start": 8, "end": 25, "value": "JTDBE32K123456789"}]}
@@ -146,16 +151,19 @@
 {"id": "t-internal_passport-pos-03", "kind": "positive", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Паспорт серия 4510 номер 000003"}], "entities": [{"fragment": "f1", "type": "internal_passport", "start": 14, "end": 31, "value": "4510 номер 000003"}]}
 {"id": "t-internal_passport-pos-04", "kind": "positive", "target": "internal_passport", "fragments": [{"id": "f1", "text": "копия паспорта 4510 000004"}], "entities": [{"fragment": "f1", "type": "internal_passport", "start": 15, "end": 26, "value": "4510 000004"}]}
 {"id": "t-internal_passport-pos-05", "kind": "positive", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Паспорт РФ 45 10 № 000005 выдан в 2015 году"}], "entities": [{"fragment": "f1", "type": "internal_passport", "start": 11, "end": 25, "value": "45 10 № 000005"}]}
+{"id": "t-internal_passport-pos-06", "kind": "positive", "target": "internal_passport", "fragments": [{"id": "f1", "text": "паспортные данные: 71 05 000012"}], "entities": [{"fragment": "f1", "type": "internal_passport", "start": 19, "end": 31, "value": "71 05 000012"}]}
 {"id": "t-internal_passport-neg-01", "kind": "negative", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Паспортный стол закрыт"}], "entities": []}
 {"id": "t-internal_passport-neg-02", "kind": "negative", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Паспорт изделия 4510 000001"}], "entities": []}
 {"id": "t-internal_passport-neg-03", "kind": "negative", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Артикул 4510 123456"}], "entities": []}
 {"id": "t-internal_passport-neg-04", "kind": "negative", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Технический паспорт 4510 000009"}], "entities": []}
 {"id": "t-internal_passport-neg-05", "kind": "negative", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Паспорт готов через 10 дней"}], "entities": []}
+{"id": "t-internal_passport-neg-06", "kind": "negative", "target": "internal_passport", "fragments": [{"id": "f1", "text": "Паспорт проекта 1234 567890"}], "entities": []}
 {"id": "t-international_passport-pos-01", "kind": "positive", "target": "international_passport", "fragments": [{"id": "f1", "text": "Загранпаспорт 71 0000001"}], "entities": [{"fragment": "f1", "type": "international_passport", "start": 14, "end": 24, "value": "71 0000001"}]}
 {"id": "t-international_passport-pos-02", "kind": "positive", "target": "international_passport", "fragments": [{"id": "f1", "text": "загранпаспорт 71 № 0000002"}], "entities": [{"fragment": "f1", "type": "international_passport", "start": 14, "end": 26, "value": "71 № 0000002"}]}
 {"id": "t-international_passport-pos-03", "kind": "positive", "target": "international_passport", "fragments": [{"id": "f1", "text": "Заграничный паспорт 750000003"}], "entities": [{"fragment": "f1", "type": "international_passport", "start": 20, "end": 29, "value": "750000003"}]}
 {"id": "t-international_passport-pos-04", "kind": "positive", "target": "international_passport", "fragments": [{"id": "f1", "text": "номер загранпаспорта 71 0000004"}], "entities": [{"fragment": "f1", "type": "international_passport", "start": 21, "end": 31, "value": "71 0000004"}]}
 {"id": "t-international_passport-pos-05", "kind": "positive", "target": "international_passport", "fragments": [{"id": "f1", "text": "Загранпаспорт: 72 0000005, срок 10 лет"}], "entities": [{"fragment": "f1", "type": "international_passport", "start": 15, "end": 25, "value": "72 0000005"}]}
+{"id": "t-international_passport-pos-06", "kind": "positive", "target": "international_passport", "fragments": [{"id": "f1", "text": "Заграничные паспорта: 75 0000013"}], "entities": [{"fragment": "f1", "type": "international_passport", "start": 22, "end": 32, "value": "75 0000013"}]}
 {"id": "t-international_passport-neg-01", "kind": "negative", "target": "international_passport", "fragments": [{"id": "f1", "text": "Загранпаспорт оформляется месяц"}], "entities": []}
 {"id": "t-international_passport-neg-02", "kind": "negative", "target": "international_passport", "fragments": [{"id": "f1", "text": "Номер 710000001"}], "entities": []}
 {"id": "t-international_passport-neg-03", "kind": "negative", "target": "international_passport", "fragments": [{"id": "f1", "text": "Заказ 71 1234567"}], "entities": []}
@@ -176,6 +184,7 @@
 {"id": "t-login-pos-03", "kind": "positive", "target": "login", "fragments": [{"id": "f1", "text": "логин: a_petrov, вход открыт"}], "entities": [{"fragment": "f1", "type": "login", "start": 7, "end": 15, "value": "a_petrov"}]}
 {"id": "t-login-pos-04", "kind": "positive", "target": "login", "fragments": [{"id": "f1", "text": "Username: demo-user"}], "entities": [{"fragment": "f1", "type": "login", "start": 10, "end": 19, "value": "demo-user"}]}
 {"id": "t-login-pos-05", "kind": "positive", "target": "login", "fragments": [{"id": "f1", "text": "Логин: user1"}, {"id": "f2", "text": "Захожу под user1"}], "entities": [{"fragment": "f1", "type": "login", "start": 7, "end": 12, "value": "user1"}, {"fragment": "f2", "type": "login", "start": 11, "end": 16, "value": "user1"}]}
+{"id": "t-login-pos-06", "kind": "positive", "target": "login", "fragments": [{"id": "f1", "text": "Логин для входа: sidor99"}], "entities": [{"fragment": "f1", "type": "login", "start": 17, "end": 24, "value": "sidor99"}]}
 {"id": "t-login-neg-01", "kind": "negative", "target": "login", "fragments": [{"id": "f1", "text": "Логин забыл"}], "entities": []}
 {"id": "t-login-neg-02", "kind": "negative", "target": "login", "fragments": [{"id": "f1", "text": "логин указан выше"}], "entities": []}
 {"id": "t-login-neg-03", "kind": "negative", "target": "login", "fragments": [{"id": "f1", "text": "User: привет, расскажи про Python"}], "entities": []}
@@ -186,16 +195,20 @@
 {"id": "t-password-pos-03", "kind": "positive", "target": "password", "fragments": [{"id": "f1", "text": "пароль: S3cret#9, не теряйте"}], "entities": [{"fragment": "f1", "type": "password", "start": 8, "end": 16, "value": "S3cret#9"}]}
 {"id": "t-password-pos-04", "kind": "positive", "target": "password", "fragments": [{"id": "f1", "text": "пароль: \"мой секрет 1\""}], "entities": [{"fragment": "f1", "type": "password", "start": 9, "end": 21, "value": "мой секрет 1"}]}
 {"id": "t-password-pos-05", "kind": "positive", "target": "password", "fragments": [{"id": "f1", "text": "pwd: Zz90-11"}], "entities": [{"fragment": "f1", "type": "password", "start": 5, "end": 12, "value": "Zz90-11"}]}
+{"id": "t-password-pos-06", "kind": "positive", "target": "password", "fragments": [{"id": "f1", "text": "Пароль от почты: Tr0ub4dor"}], "entities": [{"fragment": "f1", "type": "password", "start": 17, "end": 26, "value": "Tr0ub4dor"}]}
 {"id": "t-password-neg-01", "kind": "negative", "target": "password", "fragments": [{"id": "f1", "text": "Пароль забыл"}], "entities": []}
 {"id": "t-password-neg-02", "kind": "negative", "target": "password", "fragments": [{"id": "f1", "text": "Смените пароль до 15 января"}], "entities": []}
 {"id": "t-password-neg-03", "kind": "negative", "target": "password", "fragments": [{"id": "f1", "text": "пароль: не помню"}], "entities": []}
 {"id": "t-password-neg-04", "kind": "negative", "target": "password", "fragments": [{"id": "f1", "text": "Пароль не подходит"}], "entities": []}
 {"id": "t-password-neg-05", "kind": "negative", "target": "password", "fragments": [{"id": "f1", "text": "Парольная политика утверждена"}], "entities": []}
+{"id": "t-password-neg-06", "kind": "negative", "target": "password", "fragments": [{"id": "f1", "text": "Пароль: минимум 12 символов"}], "entities": []}
 {"id": "t-date-pos-01", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "Дата рождения 01.02.1990"}], "entities": [{"fragment": "f1", "type": "date", "start": 14, "end": 24, "value": "01.02.1990"}]}
 {"id": "t-date-pos-02", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "родился 1 февраля 1990 года"}], "entities": [{"fragment": "f1", "type": "date", "start": 8, "end": 27, "value": "1 февраля 1990 года"}]}
 {"id": "t-date-pos-03", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "родилась 1985-07-15"}], "entities": [{"fragment": "f1", "type": "date", "start": 9, "end": 19, "value": "1985-07-15"}]}
 {"id": "t-date-pos-04", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "Д.р. 03.04.1978"}], "entities": [{"fragment": "f1", "type": "date", "start": 5, "end": 15, "value": "03.04.1978"}]}
 {"id": "t-date-pos-05", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "дата рождения: 1/2/1990"}], "entities": [{"fragment": "f1", "type": "date", "start": 15, "end": 23, "value": "1/2/1990"}]}
+{"id": "t-date-pos-06", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "Мой день рождения 7 мая 1992"}], "entities": [{"fragment": "f1", "type": "date", "start": 18, "end": 28, "value": "7 мая 1992"}]}
+{"id": "t-date-pos-07", "kind": "positive", "target": "date", "fragments": [{"id": "f1", "text": "дате рождения 09.09.1999 соответствует"}], "entities": [{"fragment": "f1", "type": "date", "start": 14, "end": 24, "value": "09.09.1999"}]}
 {"id": "t-date-neg-01", "kind": "negative", "target": "date", "fragments": [{"id": "f1", "text": "Договор от 01.02.2024"}], "entities": []}
 {"id": "t-date-neg-02", "kind": "negative", "target": "date", "fragments": [{"id": "f1", "text": "Дата рождения неизвестна"}], "entities": []}
 {"id": "t-date-neg-03", "kind": "negative", "target": "date", "fragments": [{"id": "f1", "text": "Срок до 31.12.2026"}], "entities": []}
@@ -206,6 +219,7 @@
 {"id": "t-birth_certificate-pos-03", "kind": "positive", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "Свидетельство о рождении: I-ЕА 000003"}], "entities": [{"fragment": "f1", "type": "birth_certificate", "start": 26, "end": 37, "value": "I-ЕА 000003"}]}
 {"id": "t-birth_certificate-pos-04", "kind": "positive", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "свидетельстве о рождении III-СТ № 000004 ошибка"}], "entities": [{"fragment": "f1", "type": "birth_certificate", "start": 25, "end": 40, "value": "III-СТ № 000004"}]}
 {"id": "t-birth_certificate-pos-05", "kind": "positive", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "V-МЮ 000005 — свидетельство о рождении"}], "entities": [{"fragment": "f1", "type": "birth_certificate", "start": 0, "end": 11, "value": "V-МЮ 000005"}]}
+{"id": "t-birth_certificate-pos-06", "kind": "positive", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "свидетельством о рождении I-БА 000012"}], "entities": [{"fragment": "f1", "type": "birth_certificate", "start": 26, "end": 37, "value": "I-БА 000012"}]}
 {"id": "t-birth_certificate-neg-01", "kind": "negative", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "Свидетельство о браке II-АГ 000001"}], "entities": []}
 {"id": "t-birth_certificate-neg-02", "kind": "negative", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "Свидетельство о рождении не требуется"}], "entities": []}
 {"id": "t-birth_certificate-neg-03", "kind": "negative", "target": "birth_certificate", "fragments": [{"id": "f1", "text": "Заказ 000001"}], "entities": []}
@@ -216,6 +230,7 @@
 {"id": "t-military_id-pos-03", "kind": "positive", "target": "military_id", "fragments": [{"id": "f1", "text": "Военный билет: АЕ 0000003"}], "entities": [{"fragment": "f1", "type": "military_id", "start": 15, "end": 25, "value": "АЕ 0000003"}]}
 {"id": "t-military_id-pos-04", "kind": "positive", "target": "military_id", "fragments": [{"id": "f1", "text": "в военном билете ВА № 0000004"}], "entities": [{"fragment": "f1", "type": "military_id", "start": 17, "end": 29, "value": "ВА № 0000004"}]}
 {"id": "t-military_id-pos-05", "kind": "positive", "target": "military_id", "fragments": [{"id": "f1", "text": "Военник АН 0000005"}], "entities": [{"fragment": "f1", "type": "military_id", "start": 8, "end": 18, "value": "АН 0000005"}]}
+{"id": "t-military_id-pos-06", "kind": "positive", "target": "military_id", "fragments": [{"id": "f1", "text": "военным билетом АВ 0000012 подтверждён учёт"}], "entities": [{"fragment": "f1", "type": "military_id", "start": 16, "end": 26, "value": "АВ 0000012"}]}
 {"id": "t-military_id-neg-01", "kind": "negative", "target": "military_id", "fragments": [{"id": "f1", "text": "Военный билет не нужен"}], "entities": []}
 {"id": "t-military_id-neg-02", "kind": "negative", "target": "military_id", "fragments": [{"id": "f1", "text": "Военный городок АБ 0000001"}], "entities": []}
 {"id": "t-military_id-neg-03", "kind": "negative", "target": "military_id", "fragments": [{"id": "f1", "text": "Билет АБ 0000001 на поезд"}], "entities": []}
@@ -226,6 +241,7 @@
 {"id": "t-vehicle_sts-pos-03", "kind": "positive", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "СТС: 9913 № 000003"}], "entities": [{"fragment": "f1", "type": "vehicle_sts", "start": 5, "end": 18, "value": "9913 № 000003"}]}
 {"id": "t-vehicle_sts-pos-04", "kind": "positive", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "Свидетельство о регистрации ТС 99 14 000004"}], "entities": [{"fragment": "f1", "type": "vehicle_sts", "start": 31, "end": 43, "value": "99 14 000004"}]}
 {"id": "t-vehicle_sts-pos-05", "kind": "positive", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "номер СТС 72 ХА 000005"}], "entities": [{"fragment": "f1", "type": "vehicle_sts", "start": 10, "end": 22, "value": "72 ХА 000005"}]}
+{"id": "t-vehicle_sts-pos-06", "kind": "positive", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "Свидетельства о регистрации ТС 99 16 000012 нет"}], "entities": [{"fragment": "f1", "type": "vehicle_sts", "start": 31, "end": 43, "value": "99 16 000012"}]}
 {"id": "t-vehicle_sts-neg-01", "kind": "negative", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "СТС не нужен"}], "entities": []}
 {"id": "t-vehicle_sts-neg-02", "kind": "negative", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "Серия 99 12 000001"}], "entities": []}
 {"id": "t-vehicle_sts-neg-03", "kind": "negative", "target": "vehicle_sts", "fragments": [{"id": "f1", "text": "СТС оформлено за день"}], "entities": []}
@@ -236,6 +252,7 @@
 {"id": "t-vehicle_pts-pos-03", "kind": "positive", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "ПТС: 72 ОК 000003"}], "entities": [{"fragment": "f1", "type": "vehicle_pts", "start": 5, "end": 17, "value": "72 ОК 000003"}]}
 {"id": "t-vehicle_pts-pos-04", "kind": "positive", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "Паспорт транспортного средства 63 МР 000004"}], "entities": [{"fragment": "f1", "type": "vehicle_pts", "start": 31, "end": 43, "value": "63 МР 000004"}]}
 {"id": "t-vehicle_pts-pos-05", "kind": "positive", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "номер ПТС 77 УЕ 000005"}], "entities": [{"fragment": "f1", "type": "vehicle_pts", "start": 10, "end": 22, "value": "77 УЕ 000005"}]}
+{"id": "t-vehicle_pts-pos-06", "kind": "positive", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "паспорта ТС 52 НВ 000012 нет"}], "entities": [{"fragment": "f1", "type": "vehicle_pts", "start": 12, "end": 24, "value": "52 НВ 000012"}]}
 {"id": "t-vehicle_pts-neg-01", "kind": "negative", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "ПТС утерян"}], "entities": []}
 {"id": "t-vehicle_pts-neg-02", "kind": "negative", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "Серия 77 УТ 000001"}], "entities": []}
 {"id": "t-vehicle_pts-neg-03", "kind": "negative", "target": "vehicle_pts", "fragments": [{"id": "f1", "text": "ПТС выдают при покупке"}], "entities": []}
@@ -256,6 +273,8 @@
 {"id": "t-employment_book-pos-03", "kind": "positive", "target": "employment_book", "fragments": [{"id": "f1", "text": "трудовой книжки ТК 0000003"}], "entities": [{"fragment": "f1", "type": "employment_book", "start": 16, "end": 26, "value": "ТК 0000003"}]}
 {"id": "t-employment_book-pos-04", "kind": "positive", "target": "employment_book", "fragments": [{"id": "f1", "text": "Трудовая книжка: АТ-IX 0000004"}], "entities": [{"fragment": "f1", "type": "employment_book", "start": 17, "end": 30, "value": "АТ-IX 0000004"}]}
 {"id": "t-employment_book-pos-05", "kind": "positive", "target": "employment_book", "fragments": [{"id": "f1", "text": "в трудовой книжке ТК-II № 0000005"}], "entities": [{"fragment": "f1", "type": "employment_book", "start": 18, "end": 33, "value": "ТК-II № 0000005"}]}
+{"id": "t-employment_book-pos-06", "kind": "positive", "target": "employment_book", "fragments": [{"id": "f1", "text": "трудовую книжку АТ-VII 0000012 приняли"}], "entities": [{"fragment": "f1", "type": "employment_book", "start": 16, "end": 30, "value": "АТ-VII 0000012"}]}
+{"id": "t-employment_book-pos-07", "kind": "positive", "target": "employment_book", "fragments": [{"id": "f1", "text": "Вкладыш в трудовую книжку ВТ-I № 0000013"}], "entities": [{"fragment": "f1", "type": "employment_book", "start": 26, "end": 40, "value": "ВТ-I № 0000013"}]}
 {"id": "t-employment_book-neg-01", "kind": "negative", "target": "employment_book", "fragments": [{"id": "f1", "text": "Трудовая деятельность с 2010 года"}], "entities": []}
 {"id": "t-employment_book-neg-02", "kind": "negative", "target": "employment_book", "fragments": [{"id": "f1", "text": "Трудовая книжка ведётся электронно"}], "entities": []}
 {"id": "t-employment_book-neg-03", "kind": "negative", "target": "employment_book", "fragments": [{"id": "f1", "text": "Пункт ТК-IV 0000001"}], "entities": []}
