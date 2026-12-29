@@ -1,12 +1,15 @@
 """Автономная проверка распознавания на синтетических документах."""
 
+import os
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
-from extract import extract
+from extract import extract, parse_confidence
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 from pypdfium2 import PdfiumError
 
@@ -129,7 +132,24 @@ def scan_image(text: str) -> Image.Image:
     return image
 
 
+def check_confidence() -> None:
+    assert parse_confidence("0") == 0
+    assert parse_confidence("100") == 100
+    # Даже с пустой очередью контейнер должен сразу сообщать о неверной настройке.
+    for value in ("-1", "101", "nan", "private"):
+        result = subprocess.run(
+            [sys.executable, "worker.py"],
+            env=dict(os.environ, OCR_CONFIDENCE=value),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        assert result.returncode != 0 and "OCR_CONFIDENCE" in result.stderr
+        assert "private" not in result.stderr
+
+
 def run(root: Path) -> None:
+    check_confidence()
     text = "HELLO WORLD"
     image = scan_image(text)
     for ext in ("png", "jpg", "jpeg", "pdf"):

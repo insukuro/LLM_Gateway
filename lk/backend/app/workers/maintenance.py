@@ -9,6 +9,8 @@ from threading import Event
 from typing import get_args
 from uuid import UUID, uuid4
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -155,10 +157,28 @@ def run_cleanup_loop(engine: Engine) -> None:
             stop.wait(60)
 
 
+def restore_database(engine: Engine) -> None:
+    """Обновляем схему копии перед повторным применением удалений."""
+    with engine.begin() as db:
+        # У дампов до 005 нет идентификатора журнала. Миграция создала бы
+        # новый пустой журнал, который ничего не знает о прошлых удалениях.
+        if db.scalar(text("SELECT to_regclass('public.deletion_journal')")) is None:
+            raise ValueError(
+                "Копия до схемы 005 без журнала удалений. Автовосстановление невозможно."
+            )
+        config = Config("alembic.ini")
+        config.attributes["connection"] = db
+        command.upgrade(config, "head")
+    deletions.replay(engine)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("bootstrap", help="Создать первого владельца")
+    commands.add_parser(
+        "flush-deletions", help="Записать удаления в журнал перед копированием"
+    )
     restore = commands.add_parser(
         "replay-deletions", help="Применить журнал к отдельной восстановленной базе"
     )
@@ -207,7 +227,9 @@ def main() -> None:
     engine = create_engine(url, hide_parameters=True, pool_pre_ping=True)
     try:
         if args.command == "replay-deletions":
-            deletions.replay(engine)
+            restore_database(engine)
+        elif args.command == "flush-deletions":
+            deletions.flush(engine)
         elif args.command == "cleanup" and args.watch:
             run_cleanup_loop(engine)
         else:

@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.dummy = hasher.hash(secrets.token_urlsafe())
     try:
         await run_in_threadpool(deletions.flush, app.state.engine)
+        log("startup", code="DEMO_ON" if settings.demo == "true" else "DEMO_OFF")
         yield
     finally:
         app.state.http.close()

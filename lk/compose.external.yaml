@@ -1,9 +1,20 @@
 # Для стенда с реальными сервисами. При пустых переменных Compose завершится с ошибкой.
+name: lk-external
 services:
+  db:
+    ports: !reset []
+    networks: !override [default]
+  cache:
+    ports: !reset []
+    networks: !override [default]
   api:
+    # Публикуем только HTTPS на выбранном интерфейсе стенда.
+    ports: !override ["${LK_BIND_IP:?}:443:8000"]
     environment:
+      LOCAL_DOCS: "false"
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
       ROUTER_BASE_URL: ${ROUTER_BASE_URL:?}
-    networks: [default, router]
+    networks: !override [default, router]
   worker:
     environment:
       ROUTER_BASE_URL: ${ROUTER_BASE_URL:?}
@@ -16,12 +27,10 @@ services:
     depends_on: !override
       db: {condition: service_healthy}
     networks: [default, stream]
-  router-stub:
-    profiles: [local]
-  events-redis:
-    profiles: [local]
-  events-init:
-    profiles: [local]
+  # Даже при COMPOSE_PROFILES=local не запускаем заглушки на общем стенде.
+  router-stub: !reset null
+  events-redis: !reset null
+  events-init: !reset null
 networks:
   router:
     external: true

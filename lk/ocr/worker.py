@@ -45,10 +45,14 @@ def run() -> None:
 
 
 if __name__ == "__main__":
+    # Проверяем настройки при старте, до чтения первого задания из очереди.
+    try:
+        from extract import extract
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+
     if len(sys.argv) == 1:
         run()
     else:
-        from extract import extract
-
         path = Path(sys.argv[1])
         path.with_suffix(".tmp").write_text(extract(path), encoding="utf-8")

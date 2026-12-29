@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 from uuid import uuid4
@@ -8,6 +9,17 @@ from app.workers.maintenance import bootstrap
 from sqlalchemy import text
 
 from .helpers import ADMIN, AUTH, CHATS, STAND, Session, client
+
+
+@pytest.mark.parametrize(("mode", "code"), [("true", "DEMO_ON"), ("false", "DEMO_OFF")])
+def test_demo_startup_log(
+    stand: STAND, capsys: pytest.CaptureFixture[str], mode: str, code: str
+) -> None:
+    app, *_ = stand
+    app.state.settings.demo = mode
+    with client(app):
+        record = json.loads(capsys.readouterr().out)
+        assert record == {"service": "lk", "event": "startup", "code": code}
 
 
 def test_bootstrap_only_once(stand: STAND) -> None:

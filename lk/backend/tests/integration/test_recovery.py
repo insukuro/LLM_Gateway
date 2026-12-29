@@ -2,17 +2,24 @@
 
 import os
 import secrets
+import shutil
 import sqlite3
 import subprocess
 from contextlib import closing
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from app.application import deletions
-from app.workers.maintenance import cleanup, recover_owner, set_history_access
+from app.workers.maintenance import (
+    cleanup,
+    recover_owner,
+    restore_database,
+    set_history_access,
+)
 from sqlalchemy import text
 
 from .helpers import (
@@ -66,7 +73,7 @@ def test_restore(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPat
             input=dump,
             check=True,
         )
-        # На копии с незавершёнными запросами проверяем переход с предыдущей схемы.
+        # На копии с незавершёнными запросами проверяем миграцию 006.
         monkeypatch.setenv(
             "DATABASE_URL", restored.url.render_as_string(hide_password=False)
         )
@@ -77,11 +84,14 @@ def test_restore(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPat
                 "UPDATE requests SET processing_state='done' WHERE request_id='file'"
             )
             db.execute(text(mark_done))
-        command.upgrade(config, "head")
+        command.upgrade(config, "008")
         with restored.connect() as db:
             flags = db.execute(text("SELECT request_id, accepted FROM requests"))
             assert dict(flags.tuples().all()) == {"file": True, "chat": False}
 
+        restore_database(restored)
+        with restored.connect() as db:
+            assert db.scalar(text("SELECT to_regclass('public.pending_event_ack')"))
         for _ in range(2):
             deletions.replay(restored)
         with restored.connect() as db:
@@ -99,6 +109,68 @@ def test_restore(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPat
         next(tmp_path.glob("*.sqlite")).rename(tmp_path / "missing")
         with pytest.raises(sqlite3.Error):
             deletions.replay(restored)
+
+
+@pytest.mark.skipif(os.getenv("LK_CONTAINERS") != "1", reason="Нужны образы ЛК и Docker")
+def test_encrypted_backup(tmp_path: Path) -> None:
+    """Запускаем штатный скрипт с отдельными томами, ключами и каталогом архивов."""
+    root = Path("..").resolve()
+    shutil.copy(root / "backup.sh", tmp_path)
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        DOCKER_CONFIG=os.environ.get("DOCKER_CONFIG", str(Path.home() / ".docker")),
+        COMPOSE_PROJECT_NAME="lk-restore-" + uuid4().hex,
+        COMPOSE_FILE=f"{root}/compose.yaml:{root}/backend/tests/integration/compose.test.yaml",
+    )
+
+    def run(*args: str) -> str:
+        return subprocess.check_output(
+            args, cwd=tmp_path, env=env, text=True, timeout=90
+        ).strip()
+
+    compose = ("docker", "compose")
+    manage = (*compose, "run", "--rm", "-T", "manage")
+    sql = (*compose, "exec", "-T", "db", "psql", "-U", "postgres", "-At", "-d")
+    try:
+        run(*compose, "up", "-d", "--wait", "db")
+        run(*manage, "alembic", "upgrade", "004")
+        seed = """
+            INSERT INTO users (id, username, password_hash)
+            VALUES (gen_random_uuid(), 'demo', 'test');
+            INSERT INTO chats (id, owner_id, title)
+            SELECT gen_random_uuid(), id, 'old' FROM users;
+        """
+        run(*sql, "lk", "-c", seed)
+        run(*manage, "alembic", "upgrade", "008")
+        flush = (*manage, "python", "-m", "app.workers.maintenance", "flush-deletions")
+        run(*flush)
+        archive = run("sh", "backup.sh")
+        assert archive.endswith(".dump.cms")
+        run(*sql, "lk", "-c", "UPDATE chats SET deleted_at=now()")
+        run(*flush)
+
+        # Удаление после создания архива должно примениться и к восстановленной копии.
+        run("sh", "backup.sh", "restore", archive, "restore_test")
+        version = "SELECT version_num FROM alembic_version"
+        assert run(*sql, "lk", "-c", version) == "008"
+        latest = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+        assert run(*sql, "restore_test", "-c", version) == latest
+        cleared = "SELECT count(*) FROM chats WHERE deleted_at IS NOT NULL AND title=''"
+        assert run(*sql, "restore_test", "-c", cleared) == "1"
+    finally:
+        run(*compose, "down", "--volumes", "--timeout", "3")
+
+
+def test_old_backup_without_journal(stand: STAND, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, engine, *_ = stand
+    with temporary_database(engine.url) as legacy:
+        monkeypatch.setenv("DATABASE_URL", legacy.url.render_as_string(hide_password=False))
+        command.upgrade(Config("alembic.ini"), "004")
+        with pytest.raises(ValueError, match="005"):
+            restore_database(legacy)
+        with legacy.connect() as db:
+            assert db.scalar(text("SELECT version_num FROM alembic_version")) == "004"
 
 
 def test_deletion_retry(session: Session, tmp_path: Path) -> None:

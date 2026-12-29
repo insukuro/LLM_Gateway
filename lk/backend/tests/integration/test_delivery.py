@@ -11,7 +11,7 @@ import pytest
 from app.api.v1.schemas import ErrorEnvelope
 from app.core.safe_log import log
 from app.domain.models import Done, ErrorBody, Failed, Pending, Usage
-from app.workers import events
+from app.workers import delivery, events
 from app.workers.maintenance import cleanup, reset_demo
 from sqlalchemy import text
 from stubs.router import Snapshot, make_events, make_operation
@@ -78,6 +78,40 @@ def test_delivery(session: Session) -> None:
             "SELECT count(*) FROM requests WHERE snapshot IS NOT NULL OR result IS NOT NULL"
         )
         assert db.scalar(remaining) == 0
+
+
+def test_queue_priority_and_warning(
+    session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c = session.client
+    sent = mock_router(session.app)
+    for name in ("fresh", "old", "busy"):
+        url = f"{CHATS}/{create_chat(c)}/requests"
+        assert c.post(url, json=dict(request_id=name, text=name)).status_code == 202
+    delivery.check_queue_age(session.engine)
+    assert "QUEUE_DELAY" not in capsys.readouterr().out
+
+    # Самое старое задание уже обрабатывается. Для двух доступных заданий
+    # порядок создания противоположен порядку истечения аренды.
+    with session.engine.begin() as db:
+        older = text("""
+            UPDATE requests SET created_at = now() - interval '2 minutes'
+            WHERE request_id = 'old'
+        """)
+        db.execute(older)
+        busy = text("""
+            UPDATE requests
+            SET created_at = now() - interval '8 minutes',
+                lease_until = now() + interval '30 seconds'
+            WHERE request_id = 'busy'
+        """)
+        db.execute(busy)
+    delivery.check_queue_age(session.engine)
+    warning = json.loads(capsys.readouterr().out)
+    assert warning["code"] == "QUEUE_DELAY"
+    assert 480 <= warning["age_seconds"] < 600
+    delivery.tick(session.engine, session.app.state.http, session.app.state.settings)
+    assert [job.text for job in sent] == ["old"]
 
 
 def test_expired_delivery(session: Session) -> None:

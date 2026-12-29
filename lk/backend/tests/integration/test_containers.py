@@ -178,6 +178,29 @@ def new_chat(client: httpx.Client) -> str:
     return CHATS + "/" + create_chat(client)
 
 
+def test_external_config() -> None:
+    # Проверяем итог слияния Compose даже при включённом локальном профиле.
+    env = dict(
+        os.environ,
+        COMPOSE_PROFILES="local",
+        LOCAL_DOCS="true",
+        DEMO="true",
+        LK_BIND_IP="192.0.2.10",
+        PUBLIC_ORIGIN="https://lk.example.org",
+        ROUTER_NETWORK="test-router",
+        EVENTS_NETWORK="test-stream",
+        ROUTER_BASE_URL="https://router.example.org",
+        EVENTS_REDIS_URL="rediss://lk:private@stream.example.org:6380/0",
+    )
+    command = ["sh", "check.sh", "external"]
+    output = subprocess.check_output(command, cwd="..", env=env, text=True)
+    assert "DEMO=true" in output and "private" not in output
+    env["EVENTS_REDIS_URL"] = "redis://lk:private@stream.example.org:6380/0"
+    result = subprocess.run(command, cwd="..", env=env, capture_output=True, text=True)
+    assert result.returncode != 0 and "EVENTS_REDIS_URL" in result.stderr
+    assert "private" not in result.stdout + result.stderr
+
+
 def test_uvicorn_overload(stack: Stack) -> None:
     compose, url, _ = stack
     with ExitStack() as connections:

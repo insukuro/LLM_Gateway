@@ -17,11 +17,21 @@ from PIL import Image
 MAX_PIXELS = 20_000_000
 MAX_PAGES = 20
 MAX_UNPACKED = 50 * 1024**2
-MIN_CONFIDENCE = float(os.getenv("OCR_CONFIDENCE", "70"))
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG"}
-if not 0 <= MIN_CONFIDENCE <= 100:
-    raise ValueError("OCR_CONFIDENCE должен быть от 0 до 100")
+
+
+def parse_confidence(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError("OCR_CONFIDENCE должен быть числом от 0 до 100") from None
+    if not 0 <= value <= 100:
+        raise ValueError("OCR_CONFIDENCE должен быть от 0 до 100")
+    return value
+
+
+MIN_CONFIDENCE = parse_confidence(os.getenv("OCR_CONFIDENCE", "70"))
 
 
 def require(condition: object) -> None:

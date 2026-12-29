@@ -25,6 +25,7 @@ sql() {
 }
 
 migrate_database() {
+    current=""
     # Для пустой базы резервная копия не нужна.
     if [ -n "$(sql "SELECT to_regclass('public.alembic_version')")" ]; then
         current=$(sql 'SELECT version_num FROM alembic_version')
@@ -34,6 +35,14 @@ migrate_database() {
         fi
     fi
     docker compose run --rm -T manage
+    # У старых баз ещё не было журнала удалений. Создаём первую пригодную
+    # для автоматического восстановления копию до запуска новой версии API.
+    case "$current" in
+        001|002|003|004)
+            docker compose run --rm -T manage python -m app.workers.maintenance flush-deletions
+            sh backup.sh
+            ;;
+    esac
 }
 
 create_admin() {
@@ -82,4 +91,7 @@ fi
 
 curl --silent --show-error --fail --retry 12 --retry-delay 1 --retry-all-errors \
     --cacert .tls/cert.pem https://localhost:8443/health/live
-printf '\nSwagger UI  https://localhost:8443/docs\n'
+printf '\n'
+# Берём режим запущенного API, даже если его переопределили вне .env.
+docker compose exec -T api python -c 'from app.core.settings import Settings; print("DEMO=" + Settings().demo)'
+printf 'Swagger UI  https://localhost:8443/docs\n'

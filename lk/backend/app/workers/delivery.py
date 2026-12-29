@@ -19,6 +19,8 @@ from app.infrastructure.router_client import client, exchange, failed, parse_res
 
 # Позже Router может рассматривать повтор как новую платную операцию.
 ROUTER_TTL_SECONDS = 24 * 60 * 60
+# Router хранит готовый ответ 10 минут. О возрасте очереди предупреждаем заранее.
+QUEUE_WARNING_SECONDS = 8 * 60
 
 
 def still_allowed(db: Connection, job: RowMapping) -> bool:
@@ -103,6 +105,18 @@ def finish(db: Connection, job: RowMapping, outcome: Result | None) -> None:
         append_message(db, chat_uuid, request_id, "assistant", outcome.answer)
 
 
+def check_queue_age(engine: Engine) -> None:
+    """Смотрим и на занятые задания. Само предупреждение не меняет срок доставки."""
+    query = text("""
+        SELECT extract(epoch FROM now() - min(created_at))
+        FROM requests WHERE delivery_state = 'pending'
+    """)
+    with engine.connect() as db:
+        age = db.scalar(query)
+    if age is not None and age >= QUEUE_WARNING_SECONDS:
+        log("delivery", code="QUEUE_DELAY", age_seconds=int(age))
+
+
 def claim(db: Connection) -> RowMapping | None:
     """Берём один запрос на 30 секунд. Занятые другими процессами строки пропускаем."""
     query = text("""
@@ -110,7 +124,8 @@ def claim(db: Connection) -> RowMapping | None:
             SELECT request_id
             FROM requests
             WHERE delivery_state = 'pending' AND lease_until <= now()
-            ORDER BY lease_until
+            -- Среди доступных заданий первым обслуживаем самое старое.
+            ORDER BY created_at, request_id
             LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE requests
@@ -286,8 +301,12 @@ def main() -> None:
     )
     with client(settings) as http:
         last_job = monotonic()
+        next_check = 0.0
         while not stop.is_set():
             try:
+                if monotonic() >= next_check:
+                    check_queue_age(engine)
+                    next_check = monotonic() + 60
                 if tick(engine, http, settings):
                     last_job = monotonic()
                 else:
