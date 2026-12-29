@@ -10,10 +10,22 @@ from app.detector.phone_detector import detect_phone
 _OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _POSSIBLE_VALUE = re.compile(r"[0-9]{7,}|[A-Za-z0-9]{17}")
 _UUID = re.compile(r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\Z")
+# Служебный префикс и UUID версии 4, например «measure-<32 hex>».
+_PREFIXED_UUID = re.compile(
+    r"[A-Za-z]{1,32}[-_](?:[0-9a-fA-F]{12}4[0-9a-fA-F]{3}[89abAB][0-9a-fA-F]{15}"
+    r"|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})\Z"
+)
+
+
+def _generated_identifier(value: str) -> bool:
+    """UUID целиком или с буквенным префиксом, не похожим на префикс API-ключа."""
+    if _UUID.fullmatch(value):
+        return True
+    return bool(_PREFIXED_UUID.fullmatch(value)) and not detect_api_key(value)
 
 
 def opaque_identifier(value: str) -> bool:
-    if _UUID.fullmatch(value):
+    if _generated_identifier(value):
         return True
     return bool(_OPAQUE.fullmatch(value)) and not any(
         detector(value) for detector in (detect_api_key, detect_card, detect_snils, detect_phone)
@@ -21,7 +33,7 @@ def opaque_identifier(value: str) -> bool:
 
 
 def safe_error_id(value: str | None) -> str | None:
-    if value and _UUID.fullmatch(value):
+    if value and _generated_identifier(value):
         return value
     # Errors can occur before the request body has been validated.
     return value if value and opaque_identifier(value) and not _POSSIBLE_VALUE.search(value) else None

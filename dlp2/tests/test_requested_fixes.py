@@ -40,3 +40,13 @@ def test_person_maximal_and_context():
 def test_negative_examples(value):
     assert not detect_address(value)
     assert not person_rules(value)
+
+
+def test_prefixed_uuid_identifiers():
+    value = "measure-5774087815804d949b0d04dbeeaa36f9"
+    assert safe_error_id(value) == value
+    for item in (uuid.uuid4() for _ in range(3000)):
+        for identifier in (f"measure-{item.hex}", f"req_{item}"):
+            assert identifiers_are_safe([identifier], [])
+    assert not identifiers_are_safe(["id-4111111111111111"], [])
+    assert not identifiers_are_safe(["sk-5774087815804d949b0d04dbeeaa36f9"], [])
