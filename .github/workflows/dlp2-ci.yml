@@ -29,3 +29,5 @@ jobs:
       - run: python -m pytest -q
       - run: python -m ruff check app tests scripts check_stub.py check_detectors.py
       - run: python -m mypy
+      - name: Качество на размеченном корпусе
+        run: python -m scripts.evaluate_corpus --output "$GITHUB_STEP_SUMMARY"
