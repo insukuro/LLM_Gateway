@@ -328,6 +328,8 @@
 {"id": "t-adversarial-adv-07", "kind": "adversarial", "target": null, "fragments": [{"id": "f1", "text": "<script>s@example.invalid</script>"}], "entities": [{"fragment": "f1", "type": "email", "start": 8, "end": 25, "value": "s@example.invalid"}]}
 {"id": "t-adversarial-adv-08", "kind": "adversarial", "target": null, "fragments": [{"id": "f1", "text": "{\"tel\":\"+79000000063\"}"}], "entities": [{"fragment": "f1", "type": "phone", "start": 8, "end": 20, "value": "+79000000063"}]}
 {"id": "t-adversarial-adv-09", "kind": "adversarial", "target": null, "fragments": [{"id": "f1", "text": "Счёт 40817810900000000164"}], "entities": [{"fragment": "f1", "type": "bank_account", "start": 5, "end": 25, "value": "40817810900000000164"}]}
+{"id": "t-adversarial-adv-10", "kind": "adversarial", "target": null, "fragments": [{"id": "f1", "text": "Логин: ivan.overlap@example.invalid"}], "entities": [{"fragment": "f1", "type": "email", "start": 7, "end": 35, "value": "ivan.overlap@example.invalid"}]}
+{"id": "t-adversarial-adv-11", "kind": "adversarial", "target": null, "fragments": [{"id": "f1", "text": "Пароль: +79000000064"}], "entities": [{"fragment": "f1", "type": "phone", "start": 8, "end": 20, "value": "+79000000064"}]}
 {"id": "t-known_gap-kno-01", "kind": "known_gap", "target": null, "fragments": [{"id": "f1", "text": "Мой номер +7 900"}, {"id": "f2", "text": "000-00-71"}], "entities": []}
 {"id": "t-known_gap-kno-02", "kind": "known_gap", "target": null, "fragments": [{"id": "f1", "text": "Паспорт"}, {"id": "f2", "text": "4510 000001"}], "entities": []}
 {"id": "t-known_gap-kno-03", "kind": "known_gap", "target": null, "fragments": [{"id": "f1", "text": "Телефон девятьсот ноль ноль ноль"}], "entities": []}
