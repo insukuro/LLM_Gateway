@@ -678,3 +678,109 @@ def test_mac_address_additional_formats(text, expected):
 def test_mac_address_additional_negative_examples(text):
     """Исключение некорректных MAC-адресов."""
     assert detect_mac_address(text) == []
+
+
+# ----- Задача 1022: MAC-адреса с точками -----
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("001A.2B3C.4D5E", "001A.2B3C.4D5E"),
+        ("MAC 001A.2B3C.4D5E", "001A.2B3C.4D5E"),
+        ("MAC: 001a.2b3c.4d5e", "001a.2b3c.4d5e"),
+        ("Адрес устройства 001a.2B3c.4D5e", "001a.2B3c.4D5e"),
+        ("MAC-адрес: 0200.0000.0001", "0200.0000.0001"),
+        ("Устройство (001A.2B3C.4D5E)", "001A.2B3C.4D5E"),
+        ("Адрес 001A.2B3C.4D5E.", "001A.2B3C.4D5E"),
+        ("00:1A:2B:3C:4D:5E", "00:1A:2B:3C:4D:5E"),
+        ("00-1A-2B-3C-4D-5E", "00-1A-2B-3C-4D-5E"),
+    ],
+    ids=[
+        "dotted-standard",
+        "dotted-with-keyword",
+        "dotted-lowercase",
+        "dotted-mixed-case",
+        "dotted-numeric",
+        "dotted-parentheses",
+        "dotted-sentence-end",
+        "colon-regression",
+        "hyphen-regression",
+    ],
+)
+def test_mac_address_dotted_formats(text, expected):
+    findings = detect_mac_address(text)
+
+    assert len(findings) == 1
+
+    finding = findings[0]
+
+    assert finding.type == "mac_address"
+    assert finding.value == expected
+    assert finding.start == text.index(expected)
+    assert finding.length == len(expected)
+    assert text[finding.start:finding.end] == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "192.168.1.1",
+        "IP 10.0.0.1",
+        "127.0.0.1",
+        "001A.2B3C.4D5E.1234",
+        "1234.001A.2B3C.4D5E",
+        "001A.2B3C",
+        "001A.2B3C.4D5",
+        "001A.2B3C.4D5EE",
+        "001.2B3C.4D5E",
+        "001A.2B3.4D5E",
+        "001A.2B3CC.4D5E",
+        "001A.2B3C.4D5G",
+        "001A.2B3C-4D5E",
+        "001A:2B3C.4D5E",
+        "X001A.2B3C.4D5E",
+        "001A.2B3C.4D5EZ",
+        "00.1A.2B.3C.4D.5E",
+        "001A2B3C4D5E",
+    ],
+    ids=[
+        "ipv4-address",
+        "ipv4-with-keyword",
+        "ipv4-localhost",
+        "extra-group-end",
+        "extra-group-start",
+        "missing-group",
+        "short-last-group",
+        "long-last-group",
+        "short-first-group",
+        "short-middle-group",
+        "long-middle-group",
+        "invalid-hex-character",
+        "mixed-dot-hyphen",
+        "mixed-colon-dot",
+        "prefix-inside-word",
+        "suffix-inside-word",
+        "six-dotted-groups",
+        "missing-separators",
+    ],
+)
+def test_mac_address_dotted_negative_examples(text):
+    assert detect_mac_address(text) == []
+
+
+def test_mac_address_multiple_formats():
+    text = (
+        "Первый 00:1A:2B:3C:4D:5E, "
+        "второй 00-1A-2B-3C-4D-5E, "
+        "третий 001A.2B3C.4D5E"
+    )
+
+    findings = detect_mac_address(text)
+
+    assert len(findings) == 3
+    assert [finding.value for finding in findings] == [
+        "00:1A:2B:3C:4D:5E",
+        "00-1A-2B-3C-4D-5E",
+        "001A.2B3C.4D5E",
+    ]

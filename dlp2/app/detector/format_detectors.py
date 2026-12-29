@@ -412,7 +412,12 @@ def detect_ip_address(text: str) -> list[Finding]:
 def detect_mac_address(text: str) -> list[Finding]:
     findings: list[Finding] = []
     pattern = re.compile(
-        r"(?<![\w])(?:[0-9A-Fa-f]{2}([-:]))(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![\w])"
+        r"(?<!\w)(?:"
+        # Шесть групп по два символа через двоеточие или дефис.
+        r"[0-9A-Fa-f]{2}([-:])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}"
+        # Три группы по четыре символа через точку.
+        r"|(?<!\w\.)(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}(?!\.\w)"
+        r")(?!\w)"
     )
     for m in pattern.finditer(text):
         findings.append(
