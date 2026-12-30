@@ -1,0 +1,254 @@
+.access-search {
+  position: relative;
+  width: min(340px, 100%);
+  margin-bottom: 16px;
+}
+.access-search > svg {
+  position: absolute;
+  inset: 50% auto auto 12px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.access-search input[type='search'] {
+  padding-left: 36px;
+}
+.access-users td,
+.access-roles td,
+.access-overrides td,
+.access-form {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 651px) {
+  .access-users td:first-child {
+    width: 32%;
+  }
+  .access-users td:nth-child(2) {
+    width: 34%;
+  }
+}
+.access-roles th:first-child {
+  width: 14%;
+}
+.access-roles th:nth-child(2) {
+  width: 40%;
+}
+.access-users td > strong,
+.access-roles td > strong,
+.access-overrides td > strong {
+  font-weight: 500;
+}
+.access-overrides td > .muted {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.access-actions {
+  width: 1%;
+}
+.access-actions > div,
+.access-rank,
+.access-tools,
+.access-grip {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+.access-tools {
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text);
+}
+.access-actions > div {
+  justify-content: flex-end;
+  gap: 4px;
+}
+.access-actions button:hover:enabled {
+  color: var(--text);
+}
+.access-rank {
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.access-grip {
+  padding: 7px 5px;
+  margin-left: -6px;
+  cursor: grab;
+}
+.access-grip:active {
+  cursor: grabbing;
+}
+.access-drop {
+  background: var(--hover);
+}
+.access-remove {
+  margin-right: auto;
+}
+.access-form,
+.access-permissions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.access-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.access-checks {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.access-checks legend {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.access-checks label,
+.access-active {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.access-active {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.access-permissions h3 {
+  margin-bottom: 6px;
+}
+.access-permission {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 0;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.access-permission > :nth-child(2) {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.access-effects {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px;
+}
+.access-effects label {
+  flex: 1;
+}
+.access-effects span {
+  display: block;
+  text-align: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 500;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.access-effects input:disabled + span {
+  cursor: default;
+}
+.access-effects label:hover input:enabled + span {
+  background: var(--hover);
+  color: var(--text);
+}
+.access-effects label input:checked + span,
+.access-effects label:hover input:checked + span {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.access-effects input:focus-visible + span {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+@media (max-width: 650px) {
+  .access-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .access-tools .button {
+    padding-inline: 10px;
+    font-size: 13px;
+    gap: 6px;
+  }
+  .access-permission:has(.access-effects) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .access-effects span {
+    padding: 7px 3px;
+    font-size: clamp(10px, 3vw, 12px);
+  }
+  :is(.access-roles, .access-users, .access-overrides),
+  :is(.access-roles, .access-users, .access-overrides) tbody {
+    display: block;
+  }
+  :is(.access-roles, .access-users, .access-overrides) thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  :is(.access-roles, .access-users, .access-overrides) tbody tr {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    padding: 14px;
+  }
+  :is(.access-roles, .access-users, .access-overrides) tbody tr:not(:last-child) {
+    border-bottom: 1px solid var(--line);
+  }
+  :is(.access-roles, .access-users, .access-overrides) tbody tr td {
+    grid-column: 1;
+    padding: 0;
+    width: auto;
+    border: none;
+  }
+  :is(.access-roles, .access-users, .access-overrides) tbody tr .access-actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
+  .access-users td:not(:first-child),
+  .access-overrides td:not(:first-child) {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .access-users td:only-child,
+  .access-overrides td:only-child {
+    grid-column: 1 / -1;
+  }
+  .access-roles tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .access-roles tbody tr td:first-child {
+    grid-row: 1 / span 2;
+  }
+  .access-rank {
+    gap: 6px;
+  }
+  .access-roles tbody tr td:is(:nth-child(2), :nth-child(3)) {
+    grid-column: 2;
+  }
+  .access-roles tbody tr td:nth-child(3) {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .access-roles tbody tr td:nth-child(3)::before {
+    content: 'Пользователи · ';
+  }
+  .access-roles tbody tr .access-actions {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}

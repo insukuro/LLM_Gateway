@@ -1,0 +1,1001 @@
+openapi: 3.1.0
+info:
+  title: Личный кабинет LLM Gateway
+  version: 0.3.0
+  description: |
+    Предварительный контракт по разделу «API для браузера» из LK.md (23.12.2026).
+    До подключения сервера подлежит сверке с его схемой OpenAPI.
+    Все изменяющие запросы проверяются по Origin. Для сессионных запросов
+    действуют общие ошибки 401, 403, 404, 422 и 503 в формате ErrorEnvelope.
+    Ответы с данными пользователя возвращаются с Cache-Control no-store.
+security:
+  - gateway_session: []
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200': { $ref: '#/components/responses/Login' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentUser
+      responses:
+        '200': { $ref: '#/components/responses/User' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/csrf:
+    get:
+      operationId: getCsrfToken
+      responses:
+        '200': { $ref: '#/components/responses/CsrfToken' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/password:
+    post:
+      operationId: changePassword
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePassword' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/models:
+    get:
+      operationId: getModels
+      responses:
+        '200': { $ref: '#/components/responses/ModelCatalog' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chats:
+    get:
+      operationId: getChats
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { $ref: '#/components/responses/ChatPage' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createChat
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatWrite' }
+      responses:
+        '201': { $ref: '#/components/responses/Chat' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chats/{chat_id}:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+    get:
+      operationId: getChat
+      responses:
+        '200': { $ref: '#/components/responses/Chat' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: renameChat
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatWrite' }
+      responses:
+        '200': { $ref: '#/components/responses/Chat' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteChat
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chats/{chat_id}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+    get:
+      operationId: getMessages
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { $ref: '#/components/responses/ChatMessagePage' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chats/{chat_id}/requests:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+    post:
+      operationId: sendMessage
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendMessage' }
+      responses:
+        '200': { $ref: '#/components/responses/Repeat' }
+        '202': { $ref: '#/components/responses/Pending' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/requests/{request_id}:
+    parameters:
+      - { $ref: '#/components/parameters/request_id' }
+    get:
+      operationId: getResult
+      responses:
+        '200': { $ref: '#/components/responses/Result' }
+        '410': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chats/{chat_id}/attachments:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+    post:
+      operationId: uploadAttachment
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '202': { $ref: '#/components/responses/Attachment' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chats/{chat_id}/attachments/{attachment_id}:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+      - { $ref: '#/components/parameters/attachment_id' }
+    get:
+      operationId: getAttachment
+      responses:
+        '200': { $ref: '#/components/responses/Attachment' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteAttachment
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/users:
+    get:
+      operationId: getUsers
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { $ref: '#/components/responses/UserPage' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createUser
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreate' }
+      responses:
+        '201': { $ref: '#/components/responses/User' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/users/{user_id}:
+    parameters:
+      - { $ref: '#/components/parameters/user_id' }
+    patch:
+      operationId: updateUser
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserUpdate' }
+      responses:
+        '200': { $ref: '#/components/responses/User' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/users/{user_id}/password:
+    parameters:
+      - { $ref: '#/components/parameters/user_id' }
+    post:
+      operationId: resetPassword
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordReset' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/permissions:
+    get:
+      operationId: getPermissions
+      responses:
+        '200': { $ref: '#/components/responses/PermissionCatalog' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/roles:
+    get:
+      operationId: getRoles
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { $ref: '#/components/responses/RolePage' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createRole
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleWrite' }
+      responses:
+        '201': { $ref: '#/components/responses/Role' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/roles/{role_id}:
+    parameters:
+      - { $ref: '#/components/parameters/role_id' }
+    put:
+      operationId: updateRole
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleWrite' }
+      responses:
+        '200': { $ref: '#/components/responses/Role' }
+        '412': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteRole
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/chats/{chat_id}/overrides:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+    get:
+      operationId: getChatOverrides
+      responses:
+        '200': { $ref: '#/components/responses/OverrideList' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: setChatOverrides
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OverrideList' }
+      responses:
+        '200': { $ref: '#/components/responses/OverrideList' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/models/{model_id}/overrides:
+    parameters:
+      - { $ref: '#/components/parameters/model_id' }
+    get:
+      operationId: getModelOverrides
+      responses:
+        '200': { $ref: '#/components/responses/OverrideList' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: setModelOverrides
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OverrideList' }
+      responses:
+        '200': { $ref: '#/components/responses/OverrideList' }
+        '422': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/usage:
+    get:
+      operationId: getUsage
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/UserFilter' }
+        - { $ref: '#/components/parameters/ChatFilter' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/GroupBy' }
+      responses:
+        '200': { $ref: '#/components/responses/UsageGroupPage' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/alerts:
+    get:
+      operationId: getAlerts
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/UserFilter' }
+        - { $ref: '#/components/parameters/ChatFilter' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+      responses:
+        '200': { $ref: '#/components/responses/AlertPage' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/chats/{chat_id}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/chat_id' }
+    get:
+      operationId: getAdminMessages
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/AuditReason' }
+      responses:
+        '200': { $ref: '#/components/responses/ChatMessagePage' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/admin/audit:
+    get:
+      operationId: getAudit
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200': { $ref: '#/components/responses/AuditEntryPage' }
+        default: { $ref: '#/components/responses/Error' }
+  /health/live:
+    get:
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Health' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    gateway_session:
+      type: apiKey
+      in: cookie
+      name: gateway_session
+      description: HttpOnly, Secure, SameSite=Lax
+  parameters:
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { $ref: '#/components/schemas/NonEmptyStr' }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: ETag, полученный при загрузке ролей.
+      schema: { type: string }
+    AuditReason:
+      name: X-Audit-Reason
+      in: header
+      required: true
+      schema: { $ref: '#/components/schemas/AuditReason' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    UserFilter:
+      name: user_id
+      in: query
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    ChatFilter:
+      name: chat_id
+      in: query
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    From:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      schema: { type: string, format: date-time }
+    GroupBy:
+      name: group_by
+      in: query
+      schema: { type: string, enum: [chat, user, none] }
+    chat_id:
+      name: chat_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    request_id:
+      name: request_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    attachment_id:
+      name: attachment_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    user_id:
+      name: user_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    role_id:
+      name: role_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    model_id:
+      name: model_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+  responses:
+    Error:
+      description: Ошибка запроса
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NoContent:
+      description: Успешно, без тела ответа
+    Login:
+      description: Вход выполнен
+      headers:
+        Set-Cookie:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/User' }
+    User:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/User' }
+    CsrfToken:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CsrfToken' }
+    ModelCatalog:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ModelCatalog' }
+    ChatPage:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ChatPage' }
+    Chat:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Chat' }
+    ChatMessagePage:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ChatMessagePage' }
+    Repeat:
+      description: Состояние уже принятого запроса с тем же request_id
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Result' }
+    Pending:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Pending' }
+    Result:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Result' }
+    Attachment:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Attachment' }
+    UserPage:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/UserPage' }
+    PermissionCatalog:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PermissionCatalog' }
+    RolePage:
+      description: Роли по порядку
+      headers:
+        ETag:
+          required: true
+          description: Версия порядка ролей
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RolePage' }
+    Role:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Role' }
+    OverrideList:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OverrideList' }
+    UsageGroupPage:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/UsageGroupPage' }
+    AlertPage:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AlertPage' }
+    AuditEntryPage:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AuditEntryPage' }
+    Health:
+      description: Успешно
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Health' }
+  schemas:
+    OpaqueId: { type: string, minLength: 1, maxLength: 128 }
+    NonEmptyStr: { type: string, minLength: 1 }
+    Count: { type: integer, minimum: 0 }
+    Effect: { type: string, enum: [allow, deny, inherit] }
+    AuditReason: { type: string, enum: [SECURITY_REVIEW, SUPPORT_CASE, COMPLIANCE] }
+    Permission:
+      type: string
+      enum:
+        - chat.create
+        - chat.read_own
+        - chat.send
+        - chat.delete
+        - chat.read_any
+        - attachment.upload
+        - attachment.delete
+        - model.use
+        - model.auto
+        - admin.access
+        - admin.users.read
+        - admin.users.manage
+        - admin.roles.read
+        - admin.roles.manage
+        - admin.overrides.manage
+        - admin.usage.read
+        - admin.alerts.read
+        - admin.audit.read
+    PermissionEffects:
+      type: object
+      propertyNames: { $ref: '#/components/schemas/Permission' }
+      additionalProperties: { $ref: '#/components/schemas/Effect' }
+
+    Login:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: { $ref: '#/components/schemas/NonEmptyStr' }
+        password: { type: string, minLength: 1, format: password, writeOnly: true }
+    ChangePassword:
+      type: object
+      additionalProperties: false
+      required: [old_password, new_password]
+      properties:
+        old_password: { type: string, minLength: 1, format: password, writeOnly: true }
+        new_password: { type: string, minLength: 1, format: password, writeOnly: true }
+    ChatWrite:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { $ref: '#/components/schemas/NonEmptyStr' }
+    AutoModel:
+      type: object
+      additionalProperties: false
+      properties:
+        mode: { type: string, const: auto, default: auto }
+    RequiredModel:
+      type: object
+      additionalProperties: false
+      required: [mode, model_id]
+      properties:
+        mode: { type: string, const: required }
+        model_id: { $ref: '#/components/schemas/OpaqueId' }
+    SendMessage:
+      type: object
+      additionalProperties: false
+      required: [request_id, text]
+      properties:
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        text: { type: string }
+        attachment_ids:
+          type: array
+          items: { $ref: '#/components/schemas/OpaqueId' }
+          maxItems: 4
+          default: []
+        model_preference:
+          oneOf:
+            - { $ref: '#/components/schemas/AutoModel' }
+            - { $ref: '#/components/schemas/RequiredModel' }
+          default: { mode: auto }
+      # Запрос без текста допустим только с вложениями.
+      not:
+        properties:
+          text: { type: string, maxLength: 0 }
+          attachment_ids: { type: array, maxItems: 0 }
+    UserCreate:
+      type: object
+      additionalProperties: false
+      required: [username, temporary_password, role_ids]
+      properties:
+        username: { $ref: '#/components/schemas/NonEmptyStr' }
+        temporary_password: { type: string, minLength: 1, format: password, writeOnly: true }
+        role_ids:
+          type: array
+          items: { $ref: '#/components/schemas/OpaqueId' }
+    UserUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        active: { type: boolean }
+        role_ids:
+          type: array
+          items: { $ref: '#/components/schemas/OpaqueId' }
+    PasswordReset:
+      type: object
+      additionalProperties: false
+      required: [temporary_password]
+      properties:
+        temporary_password: { type: string, minLength: 1, format: password, writeOnly: true }
+    RoleWrite:
+      type: object
+      additionalProperties: false
+      required: [name, position, permissions]
+      properties:
+        name: { $ref: '#/components/schemas/NonEmptyStr' }
+        position: { $ref: '#/components/schemas/Count' }
+        permissions: { $ref: '#/components/schemas/PermissionEffects' }
+    Override:
+      type: object
+      additionalProperties: false
+      required: [subject_type, subject_id, permissions]
+      properties:
+        subject_type: { type: string, enum: [role, user] }
+        subject_id: { $ref: '#/components/schemas/OpaqueId' }
+        permissions: { $ref: '#/components/schemas/PermissionEffects' }
+    OverrideList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Override' }
+
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { $ref: '#/components/schemas/NonEmptyStr' }
+        message: { $ref: '#/components/schemas/NonEmptyStr' }
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/ErrorBody' }
+    CsrfToken:
+      type: object
+      additionalProperties: false
+      required: [csrf_token]
+      properties:
+        csrf_token: { $ref: '#/components/schemas/NonEmptyStr' }
+    User:
+      type: object
+      additionalProperties: false
+      required: [user_id, username, active, role_ids, must_change_password]
+      properties:
+        user_id: { $ref: '#/components/schemas/OpaqueId' }
+        username: { $ref: '#/components/schemas/NonEmptyStr' }
+        active: { type: boolean }
+        role_ids:
+          type: array
+          items: { $ref: '#/components/schemas/OpaqueId' }
+        must_change_password: { type: boolean }
+    Role:
+      type: object
+      additionalProperties: false
+      required: [role_id, name, position, permissions]
+      properties:
+        role_id: { $ref: '#/components/schemas/OpaqueId' }
+        name: { $ref: '#/components/schemas/NonEmptyStr' }
+        position: { $ref: '#/components/schemas/Count' }
+        permissions: { $ref: '#/components/schemas/PermissionEffects' }
+    PermissionCatalog:
+      type: object
+      additionalProperties: false
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          items: { $ref: '#/components/schemas/NonEmptyStr' }
+    Model:
+      type: object
+      additionalProperties: false
+      required: [model_id, provider_id, display_name, available, context_window, max_output_tokens]
+      properties:
+        model_id: { $ref: '#/components/schemas/OpaqueId' }
+        provider_id: { $ref: '#/components/schemas/OpaqueId' }
+        display_name: { $ref: '#/components/schemas/NonEmptyStr' }
+        available: { type: boolean }
+        context_window: { type: [integer, 'null'], minimum: 0 }
+        max_output_tokens: { type: [integer, 'null'], minimum: 0 }
+    ModelCatalog:
+      type: object
+      additionalProperties: false
+      required: [models]
+      properties:
+        models:
+          type: array
+          items: { $ref: '#/components/schemas/Model' }
+    Chat:
+      type: object
+      additionalProperties: false
+      required: [chat_id, title, created_at]
+      properties:
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        title: { $ref: '#/components/schemas/NonEmptyStr' }
+        created_at: { type: string, format: date-time }
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      required: [message_id, role, content, created_at, request_id]
+      properties:
+        message_id: { $ref: '#/components/schemas/OpaqueId' }
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+        created_at: { type: string, format: date-time }
+        request_id: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+    Attachment:
+      type: object
+      additionalProperties: false
+      required: [attachment_id, chat_id, filename, status, error]
+      properties:
+        attachment_id: { $ref: '#/components/schemas/OpaqueId' }
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        filename: { $ref: '#/components/schemas/NonEmptyStr' }
+        status: { type: string, enum: [pending, ready, failed] }
+        error:
+          oneOf:
+            - { $ref: '#/components/schemas/ErrorBody' }
+            - { type: 'null' }
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [input_tokens, output_tokens]
+      properties:
+        input_tokens: { type: [integer, 'null'], minimum: 0 }
+        output_tokens: { type: [integer, 'null'], minimum: 0 }
+    Pending:
+      type: object
+      additionalProperties: false
+      required: [request_id, chat_id, status]
+      properties:
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        status: { type: string, const: pending }
+    Done:
+      type: object
+      additionalProperties: false
+      required: [request_id, chat_id, status, answer, model_id, usage]
+      properties:
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        status: { type: string, const: done }
+        answer: { type: string }
+        model_id: { $ref: '#/components/schemas/OpaqueId' }
+        usage: { $ref: '#/components/schemas/Usage' }
+    Blocked:
+      type: object
+      additionalProperties: false
+      required: [request_id, chat_id, status, reason_code]
+      properties:
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        status: { type: string, const: blocked }
+        reason_code: { $ref: '#/components/schemas/NonEmptyStr' }
+    Failed:
+      type: object
+      additionalProperties: false
+      required: [request_id, chat_id, status, error]
+      properties:
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        status: { type: string, const: failed }
+        error: { $ref: '#/components/schemas/ErrorBody' }
+    Result:
+      oneOf:
+        - { $ref: '#/components/schemas/Pending' }
+        - { $ref: '#/components/schemas/Done' }
+        - { $ref: '#/components/schemas/Blocked' }
+        - { $ref: '#/components/schemas/Failed' }
+    UsageSummary:
+      type: object
+      additionalProperties: false
+      required: [requests, input_tokens_known, output_tokens_known, unknown_usage_requests, alerts]
+      properties:
+        requests: { $ref: '#/components/schemas/Count' }
+        input_tokens_known: { $ref: '#/components/schemas/Count' }
+        output_tokens_known: { $ref: '#/components/schemas/Count' }
+        unknown_usage_requests: { $ref: '#/components/schemas/Count' }
+        alerts: { $ref: '#/components/schemas/Count' }
+    UsageGroup:
+      type: object
+      additionalProperties: false
+      required: [group_id, summary]
+      properties:
+        group_id: { type: [string, 'null'] }
+        summary: { $ref: '#/components/schemas/UsageSummary' }
+    Alert:
+      type: object
+      additionalProperties: false
+      required:
+        [event_id, request_id, chat_id, user_id, verdict, entity_counts, policy_ids, occurred_at]
+      properties:
+        event_id: { $ref: '#/components/schemas/OpaqueId' }
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        chat_id: { $ref: '#/components/schemas/OpaqueId' }
+        user_id: { $ref: '#/components/schemas/OpaqueId' }
+        verdict: { type: string, enum: [mask, block] }
+        entity_counts:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Count' }
+        policy_ids:
+          type: array
+          items: { $ref: '#/components/schemas/NonEmptyStr' }
+        occurred_at: { type: string, format: date-time }
+    AuditEntry:
+      type: object
+      additionalProperties: false
+      required: [audit_id, actor_id, action, target_id, outcome, occurred_at]
+      properties:
+        audit_id: { $ref: '#/components/schemas/OpaqueId' }
+        actor_id: { $ref: '#/components/schemas/OpaqueId' }
+        action: { $ref: '#/components/schemas/NonEmptyStr' }
+        target_id: { $ref: '#/components/schemas/OpaqueId' }
+        outcome: { type: string, enum: [allowed, denied] }
+        occurred_at: { type: string, format: date-time }
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, const: ok }
+
+    ChatPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Chat' }
+        next_cursor: { type: [string, 'null'] }
+    ChatMessagePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        next_cursor: { type: [string, 'null'] }
+    UserPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        next_cursor: { type: [string, 'null'] }
+    RolePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+        next_cursor: { type: [string, 'null'] }
+    UsageGroupPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/UsageGroup' }
+        next_cursor: { type: [string, 'null'] }
+    AlertPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Alert' }
+        next_cursor: { type: [string, 'null'] }
+    AuditEntryPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEntry' }
+        next_cursor: { type: [string, 'null'] }

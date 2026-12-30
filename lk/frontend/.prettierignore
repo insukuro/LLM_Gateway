@@ -1,0 +1,4 @@
+package-lock.json
+dist
+coverage
+src/shared/api/schema.d.ts
