@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     worker_job_timeout: int = 120  # секунд на одну задачу
     worker_max_tries: int = 1  # без ретраев, пока движок — заглушка
     worker_keep_result: int = 60  # ARQ-результаты живут 60с (для отладки)
+    worker_poll_delay: float = 0.1
 
     blacklist_path: Path = _PACKAGE_ROOT / "config" / "blacklist.yaml"
 

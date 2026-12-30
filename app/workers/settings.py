@@ -9,7 +9,7 @@ from app.core.logging import configure_logging, get_logger
 from app.infrastructure.blacklist_loader import load_blacklist
 from app.infrastructure.redis_repo import RedisCheckRepository
 from app.workers.check_worker import check_job
-from app.infrastructure.regex_filters import REGEX_FILTERS
+from app.infrastructure.filters import ALL_FILTERS
 
 log = get_logger(__name__)
 
@@ -41,11 +41,8 @@ async def startup(ctx) -> None:
     ctx["repo"] = RedisCheckRepository(
         redis, tombstone_ttl_seconds=_settings.tombstone_ttl_seconds
     )
-    ctx["processor"] = CheckProcessor(
-        blacklist=load_blacklist(resolved_blacklist_path),
-        filters=REGEX_FILTERS,
-    )
-    log.info("regex filters registered: %d", len(REGEX_FILTERS))
+    ctx["processor"] = CheckProcessor(blacklist=blacklist, filters=ALL_FILTERS)
+    log.info("filters registered: %d", len(ALL_FILTERS))
 
     log.info(
         "worker started: max_jobs=%d job_timeout=%d max_tries=%d",
@@ -78,3 +75,4 @@ class WorkerSettings:
     job_timeout = _settings.worker_job_timeout
     max_tries = _settings.worker_max_tries
     keep_result = _settings.worker_keep_result
+    poll_delay = _settings.worker_poll_delay

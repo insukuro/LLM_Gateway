@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from app.domain.blacklist import Blacklist
 from app.domain.filters import Filter
 from app.domain.masking import apply_masks
-from app.domain.suite import run_filters
+from app.domain.suite import resolve_overlaps, run_filters
 from app.domain.types import Verdict
 
 
@@ -23,7 +23,7 @@ class CheckProcessor:
         self._filters = filters
 
     def process(self, fragments: list[dict[str, str]]) -> ProcessOutcome:
-        # 1. Blacklist → block (short-circuit, fragments=[])
+        # 1. Blacklist → block (short-circuit)
         bl_count = sum(self._blacklist.count_matches(f["text"]) for f in fragments)
         if bl_count > 0:
             return ProcessOutcome(
@@ -33,7 +33,7 @@ class CheckProcessor:
                 entity_counts={"BLACKLIST": bl_count},
             )
 
-        # 2. Regex suite (потом добавится NER — в тот же _detect)
+        # 2. Regex-suite → mask
         masked, counts = self._detect_and_mask(fragments)
         if not counts:
             return ProcessOutcome(
@@ -50,7 +50,7 @@ class CheckProcessor:
         )
 
     def _detect_and_mask(
-        self, fragments: list[dict[str, str]]
+            self, fragments: list[dict[str, str]]
     ) -> tuple[list[dict[str, str]], dict[str, int]]:
         results: list[dict[str, str]] = []
         total_counts: dict[str, int] = {}

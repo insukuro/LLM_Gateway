@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 
 @dataclass(frozen=True)
@@ -11,38 +11,42 @@ class Match:
     end: int
     entity_type: str
     value: str
-    normalized: str | None = None   # для дедупликации разных форматов одного значения
+    normalized: str | None = None
 
 
 class Filter(Protocol):
-    """Любой детектор (regex, NER, что угодно) возвращает список Match."""
     entity_type: str
 
     def find(self, text: str) -> list[Match]: ...
 
 
 class RegexFilter:
-    """Precompiled regex → Match[]."""
-
     def __init__(
         self,
         entity_type: str,
         pattern: re.Pattern[str],
         *,
-        normalizer: callable | None = None,
-    ):
+        normalizer: Callable[[str], str] | None = None,
+        validator: Callable[[re.Match[str]], bool] | None = None,
+    ) -> None:
         self.entity_type = entity_type
         self._pattern = pattern
-        self._normalize = normalizer or (lambda s: s.lower())
+        self._normalizer = normalizer or (lambda s: s.lower())
+        self._validator = validator
 
     def find(self, text: str) -> list[Match]:
-        return [
-            Match(
-                start=m.start(),
-                end=m.end(),
-                entity_type=self.entity_type,
-                value=m.group(0),
-                normalized=self._normalize(m.group(0)),
+        out: list[Match] = []
+        for m in self._pattern.finditer(text):
+            if self._validator is not None and not self._validator(m):
+                continue
+            value = m.group(0)
+            out.append(
+                Match(
+                    start=m.start(),
+                    end=m.end(),
+                    entity_type=self.entity_type,
+                    value=value,
+                    normalized=self._normalizer(value),
+                )
             )
-            for m in self._pattern.finditer(text)
-        ]
+        return out

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from app.domain.filters import Filter, Match
 
-
 def run_filters(filters: list[Filter], text: str) -> list[Match]:
     """Все матчи со всех фильтров + разрешение пересечений."""
     all_matches: list[Match] = []
@@ -12,11 +11,6 @@ def run_filters(filters: list[Filter], text: str) -> list[Match]:
 
 
 def resolve_overlaps(matches: list[Match]) -> list[Match]:
-    """Leftmost-longest: побеждает раньше начавшийся; при равном старте — длинный.
-
-    Детерминированный tie-breaker: при равенстве (start, end) — по entity_type.
-    Такой же принцип был в dlp_ver1, чтобы поведение было предсказуемым.
-    """
     if not matches:
         return []
     ordered = sorted(matches, key=lambda m: (m.start, -m.end, m.entity_type))
