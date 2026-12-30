@@ -1,0 +1,1150 @@
+{
+  "version": "2026-12-29",
+  "description": "Синтетические примеры email, phone и безопасного текста для общего теста с DLP 1. Реальных данных нет.",
+  "examples": [
+    {
+      "name": "phone_pos_01",
+      "request": {
+        "request_id": "shared-phone-pos-01",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "+79000000001"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+79000000001"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_02",
+      "request": {
+        "request_id": "shared-phone-pos-02",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Позвоните мне: +7 900 000-00-02"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 900 000-00-02"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_03",
+      "request": {
+        "request_id": "shared-phone-pos-03",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Мой номер 8 (900) 000-00-03, жду"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "8 (900) 000-00-03"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_04",
+      "request": {
+        "request_id": "shared-phone-pos-04",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Тел. 89000000004"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "89000000004"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_05",
+      "request": {
+        "request_id": "shared-phone-pos-05",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Контакт 8(900)000-00-05\nС уважением"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "8(900)000-00-05"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_06",
+      "request": {
+        "request_id": "shared-phone-pos-06",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Два номера: +7 900 000-00-06 +7 900 000-00-07"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 900 000-00-06",
+          "+7 900 000-00-07"
+        ],
+        "entity_counts": {
+          "phone": 2
+        }
+      }
+    },
+    {
+      "name": "phone_pos_07",
+      "request": {
+        "request_id": "shared-phone-pos-07",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Возьмите +7 900 000 00 08 2 экз"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 900 000 00 08"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_08",
+      "request": {
+        "request_id": "shared-phone-pos-08",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Пишите на +7 900 000‑00‑09 в любое время"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 900 000‑00‑09"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_09",
+      "request": {
+        "request_id": "shared-phone-pos-09",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "телефон (900) 000-00-10 рабочий"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "(900) 000-00-10"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_10",
+      "request": {
+        "request_id": "shared-phone-pos-10",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Офис +7 (3452) 00-00-11, второй этаж"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 (3452) 00-00-11"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_11",
+      "request": {
+        "request_id": "shared-phone-pos-11",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "8 800 000-00-12 — горячая линия"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "8 800 000-00-12"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_12",
+      "request": {
+        "request_id": "shared-phone-pos-12",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Срочно 📞+7 900 000-00-13🙂"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 900 000-00-13"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_13",
+      "request": {
+        "request_id": "shared-phone-pos-13",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Моб. 9000000014"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "9000000014"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_14",
+      "request": {
+        "request_id": "shared-phone-pos-14",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Точки: +7.900.000.00.15"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7.900.000.00.15"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_15",
+      "request": {
+        "request_id": "shared-phone-pos-15",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Основной +7 900 000-00-16, для проверки +7 900 000-00-16"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "+7 900 000-00-16"
+        ],
+        "entity_counts": {
+          "phone": 2
+        }
+      }
+    },
+    {
+      "name": "phone_pos_16",
+      "request": {
+        "request_id": "shared-phone-pos-16",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "звоните 8 900 000–00–17 после 18:00"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "8 900 000–00–17"
+        ],
+        "entity_counts": {
+          "phone": 1
+        }
+      }
+    },
+    {
+      "name": "phone_pos_17",
+      "request": {
+        "request_id": "shared-phone-pos-17",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Первое сообщение: тел 89000000018"
+          },
+          {
+            "id": "f2",
+            "text": "Повторяю: 89000000018"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1",
+          "f2"
+        ],
+        "absent_values": [
+          "89000000018"
+        ],
+        "entity_counts": {
+          "phone": 2
+        }
+      }
+    },
+    {
+      "name": "phone_neg_01",
+      "request": {
+        "request_id": "shared-phone-neg-01",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Заказ 89000000020 собран"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "phone_neg_02",
+      "request": {
+        "request_id": "shared-phone-neg-02",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Артикул 9000000021"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "phone_neg_03",
+      "request": {
+        "request_id": "shared-phone-neg-03",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Дата поставки 28.12.2026"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "phone_neg_04",
+      "request": {
+        "request_id": "shared-phone-neg-04",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Накладная 123-45-67"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "phone_neg_05",
+      "request": {
+        "request_id": "shared-phone-neg-05",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Курс вырос до 79 000 000 000 рублей"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "phone_neg_06",
+      "request": {
+        "request_id": "shared-phone-neg-06",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Телефон не указан"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "phone_neg_07",
+      "request": {
+        "request_id": "shared-phone-neg-07",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Инвентарный номер 8900000002233"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "email_pos_01",
+      "request": {
+        "request_id": "shared-email-pos-01",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Пишите на ivan@example.invalid"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "ivan@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_02",
+      "request": {
+        "request_id": "shared-email-pos-02",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "anna.petrova@example.invalid, team@example.invalid"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "anna.petrova@example.invalid",
+          "team@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 2
+        }
+      }
+    },
+    {
+      "name": "email_pos_03",
+      "request": {
+        "request_id": "shared-email-pos-03",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Почта:user+tag@example.invalid."
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "user+tag@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_04",
+      "request": {
+        "request_id": "shared-email-pos-04",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Адрес INFO@EXAMPLE.INVALID проверяется утром"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "INFO@EXAMPLE.INVALID"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_05",
+      "request": {
+        "request_id": "shared-email-pos-05",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "<support@mail.example.invalid>"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "support@mail.example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_06",
+      "request": {
+        "request_id": "shared-email-pos-06",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Почта ivan@пример.рф"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "ivan@пример.рф"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_07",
+      "request": {
+        "request_id": "shared-email-pos-07",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "✉️x_1@example.invalid✉️"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "x_1@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_08",
+      "request": {
+        "request_id": "shared-email-pos-08",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Ответ отправлен a@example.invalid\nСпасибо"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "a@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_09",
+      "request": {
+        "request_id": "shared-email-pos-09",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Копия: k-2@sub-domain.example.invalid; архив отдельно"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "k-2@sub-domain.example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_10",
+      "request": {
+        "request_id": "shared-email-pos-10",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "mailto:order@example.invalid"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1"
+        ],
+        "absent_values": [
+          "order@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 1
+        }
+      }
+    },
+    {
+      "name": "email_pos_11",
+      "request": {
+        "request_id": "shared-email-pos-11",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Первый r@example.invalid"
+          },
+          {
+            "id": "f2",
+            "text": "второй раз r@example.invalid"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "mask",
+        "fragment_ids": [
+          "f1",
+          "f2"
+        ],
+        "absent_values": [
+          "r@example.invalid"
+        ],
+        "entity_counts": {
+          "email": 2
+        }
+      }
+    },
+    {
+      "name": "email_neg_01",
+      "request": {
+        "request_id": "shared-email-neg-01",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Почта не указана"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "email_neg_02",
+      "request": {
+        "request_id": "shared-email-neg-02",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Ник @example в чате"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "email_neg_03",
+      "request": {
+        "request_id": "shared-email-neg-03",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Цена 5 @ 100 штук"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "email_neg_04",
+      "request": {
+        "request_id": "shared-email-neg-04",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Файл отчёт@черновик"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "email_neg_05",
+      "request": {
+        "request_id": "shared-email-neg-05",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Символ @ обязателен в адресе"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "email_neg_06",
+      "request": {
+        "request_id": "shared-email-neg-06",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "user@localhost"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_01",
+      "request": {
+        "request_id": "shared-clean-cle-01",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Подготовь письмо о переносе встречи"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_02",
+      "request": {
+        "request_id": "shared-clean-cle-02",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Заказ 123456 доставлен 28.12.2026"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_03",
+      "request": {
+        "request_id": "shared-clean-cle-03",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Версия 2.10.3 вышла вчера"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_04",
+      "request": {
+        "request_id": "shared-clean-cle-04",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Счёт за декабрь оплачен"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_05",
+      "request": {
+        "request_id": "shared-clean-cle-05",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Артикул АВ-1024, 15 штук"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_06",
+      "request": {
+        "request_id": "shared-clean-cle-06",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Совещание в 10:30, кабинет 214"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_07",
+      "request": {
+        "request_id": "shared-clean-cle-07",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Рост составил 12,5% за квартал"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_08",
+      "request": {
+        "request_id": "shared-clean-cle-08",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Напиши функцию сортировки на Python"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_09",
+      "request": {
+        "request_id": "shared-clean-cle-09",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "Цена 1 234 567 рублей"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    },
+    {
+      "name": "clean_cle_10",
+      "request": {
+        "request_id": "shared-clean-cle-10",
+        "fragments": [
+          {
+            "id": "f1",
+            "text": "ГОСТ 34.602-2020 действует"
+          }
+        ]
+      },
+      "expected": {
+        "verdict": "allow",
+        "fragment_ids": [
+          "f1"
+        ],
+        "fragments_unchanged": true,
+        "entity_counts": {}
+      }
+    }
+  ]
+}

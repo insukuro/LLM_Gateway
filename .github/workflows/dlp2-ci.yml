@@ -1,0 +1,33 @@
+name: DLP 2 CI
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "dlp2/**"
+      - ".github/workflows/dlp2-ci.yml"
+  pull_request:
+    paths:
+      - "dlp2/**"
+      - ".github/workflows/dlp2-ci.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dlp2
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install -r requirements-person.txt
+      - run: python -m pytest -q
+      - run: python -m ruff check app tests scripts check_stub.py check_detectors.py
+      - run: python -m mypy
+      - name: Качество на размеченном корпусе
+        run: python -m scripts.evaluate_corpus --output "$GITHUB_STEP_SUMMARY"

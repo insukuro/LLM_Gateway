@@ -1,0 +1,6 @@
+# numpy 2.4+ требует x86-64-v2 и не запускается на ВМ с типом процессора kvm64.
+numpy==2.3.5
+spacy==3.8.21
+pymorphy3==2.0.6
+pymorphy3-dicts-ru==2.4.417150.4580142
+ru-core-news-sm @ https://github.com/explosion/spacy-models/releases/download/ru_core_news_sm-3.8.0/ru_core_news_sm-3.8.0-py3-none-any.whl
